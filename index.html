@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="프로젝트 구간 1과 연습 코스에서 RC카의 암막 정지, 앞뒤·좌우 마찰, 모터 출력, 센서 판독을 시험하는 주행 시뮬레이터">
+  <title>RC 트랙 랩 | RC카 주행 시뮬레이터</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="top-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>RC 트랙 랩</div>
+      <span class="firmware"><span></span><b id="active-section">구간 3</b> · <b id="active-sketch-name">R10 최신 수정본</b></span>
+    </div>
+  </header>
+  <main class="shell">
+    <div class="intro">
+      <h1>RC카 주행 시뮬레이터</h1>
+      <p>코스를 선택하고 모터 출력과 앞뒤·좌우 마찰을 바꾸며 주행을 비교합니다.</p>
+    </div>
+    <div class="dashboard">
+      <section class="card course" aria-labelledby="course-title">
+        <div class="card-head course-head">
+          <div><h2 id="course-title">구간 3 연습 코스</h2><p id="course-subtitle">프로젝트 데모 지도 · 검은 띠 4.2 cm</p></div>
+          <div class="course-status">
+            <span class="status" id="status"><i></i><span id="status-label">준비</span></span>
+            <span class="clock" id="clock">00:00.00</span>
+          </div>
+        </div>
+        <div class="map-wrap" id="map-wrap">
+          <canvas id="track" aria-label="위에서 본 코스, 차량, 센서와 주행 궤적"></canvas>
+          <span class="map-hint" id="map-hint" hidden>코스에서 차체 중심의 위치를 선택하세요.</span>
+        </div>
+        <div class="map-bar">
+          <div class="layers">
+            <label><input id="show-trail" type="checkbox" checked><span>주행 궤적</span></label>
+            <label><input id="show-sensors" type="checkbox" checked><span>센서 위치</span></label>
+          </div>
+          <button id="place" class="plain" type="button" aria-pressed="false">차량 배치</button>
+        </div>
+        <p class="project-state" id="project-state" role="status" hidden></p>
+        <div class="route-bar" id="route-bar">
+          <h3>교차로 진행 순서</h3>
+          <ol class="route" id="route" aria-label="교차로 진행 순서"></ol>
+        </div>
+      </section>
+
+      <aside class="sidebar" aria-label="시뮬레이션 제어">
+        <section class="card controls" aria-labelledby="run-title">
+          <div class="card-head"><h2 id="run-title">시뮬레이션 제어</h2></div>
+          <div class="control-body">
+            <div class="sketch-field">
+              <label for="course-select">코스 선택</label>
+              <select class="course-select" id="course-select">
+                <option value="section3">구간 3 연습 코스</option>
+                <option value="section1">구간 1 연습 코스</option>
+                <option value="project1">프로젝트 구간 1 코스</option>
+              </select>
+            </div>
+            <div class="sketch-field">
+              <label for="sketch-version">주행 코드</label>
+              <div class="sketch-picker">
+                <select id="sketch-version">
+                  <option value="r10">R10 최신 수정본 · 교차로 정렬</option>
+                  <option value="r11">R11 최신 수정본 · 반복 정렬 생략</option>
+                  <option value="r12">R12 최신 수정본 · Threshold 센서 순서</option>
+                  <option value="custom">직접 입력</option>
+                </select>
+                <button id="edit-sketch" type="button" class="secondary">코드 열기</button>
+              </div>
+              <button id="straight-start" class="plain" type="button" hidden>직선 구간에서 시작</button>
+              <p id="sketch-notice" class="sketch-notice" role="status" hidden></p>
+            </div>
+            <div class="playbar">
+              <button id="play" class="primary"><span aria-hidden="true" id="play-icon">▶</span><span id="play-label">주행 시작</span></button>
+              <button id="reset" class="secondary">초기화</button>
+            </div>
+            <div class="play-options">
+              <button id="step" class="plain" title="센서 한 주기인 20 ms 진행">20 ms씩 진행</button>
+              <label class="select-wrap"><span class="sr-only">재생 속도</span><select id="rate"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+            </div>
+            <div class="separator"></div>
+            <div class="parameter">
+              <label for="power">모터 출력 <span>· 건전지</span></label><output for="power" id="power-value">82%</output>
+              <input type="range" id="power" min="0" max="100" value="82" aria-describedby="power-hint">
+              <div class="range-labels"><span>방전</span><span>최대 출력</span></div>
+              <p id="power-hint">같은 PWM에서도 실제 구동력이 달라집니다.</p>
+            </div>
+            <div class="parameter">
+              <label for="start-acceleration">출발 가속</label><output for="start-acceleration" id="start-acceleration-value">74%</output>
+              <input type="range" id="start-acceleration" min="0" max="100" value="74" aria-describedby="start-acceleration-hint">
+              <div class="range-labels"><span>천천히</span><span>빠르게</span></div>
+              <p id="start-acceleration-hint">높을수록 바퀴가 목표 출력에 빨리 도달합니다.</p>
+            </div>
+            <div class="parameter">
+              <label for="stop-braking">출력 차단 감속</label><output for="stop-braking" id="stop-braking-value">45%</output>
+              <input type="range" id="stop-braking" min="0" max="100" value="45" aria-describedby="stop-braking-hint">
+              <div class="range-labels"><span>약하게</span><span>강하게</span></div>
+              <p id="stop-braking-hint">높을수록 양쪽 모터 PWM이 0이 된 뒤 덜 밀립니다.</p>
+            </div>
+            <div class="parameter">
+              <label for="idle-wheel-resistance">비구동 바퀴 저항</label><output for="idle-wheel-resistance" id="idle-wheel-resistance-value">75%</output>
+              <input type="range" id="idle-wheel-resistance" min="0" max="100" value="75" aria-describedby="idle-wheel-resistance-hint">
+              <div class="range-labels"><span>낮음</span><span>높음</span></div>
+              <p id="idle-wheel-resistance-hint">한쪽만 구동할 때 적용됩니다. 높일수록 반대쪽 바퀴가 덜 끌려가 회전반경이 작아집니다.</p>
+            </div>
+            <div class="parameter">
+              <label for="grip">좌우 마찰</label><output for="grip" id="grip-value">97%</output>
+              <input type="range" id="grip" min="0" max="100" value="97" aria-describedby="grip-hint">
+              <div class="range-labels"><span>낮음</span><span>높음</span></div>
+              <p id="grip-hint">높을수록 네 바퀴가 옆으로 미끄러지기 어렵습니다.</p>
+            </div>
+            <div class="parameter">
+              <label for="rolling-resistance">앞뒤 마찰</label><output for="rolling-resistance" id="rolling-resistance-value">60%</output>
+              <input type="range" id="rolling-resistance" min="0" max="100" value="60" aria-describedby="rolling-resistance-hint">
+              <div class="range-labels"><span>낮음</span><span>높음</span></div>
+              <p id="rolling-resistance-hint">높을수록 직진·후진이 느려지고, 모터 출력 차단 후 덜 밀립니다.</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="card telemetry" aria-labelledby="telemetry-title">
+          <div class="card-head"><h2 id="telemetry-title">실시간 판독</h2><span class="sample-time">20 ms 주기</span></div>
+          <div class="telemetry-body">
+            <div class="sensor-strip" id="sensor-strip">
+              <div class="sensor"><span>LL</span><strong id="bit-left">0</strong></div>
+              <div class="sensor"><span>FF</span><strong id="bit-center">1</strong></div>
+              <div class="sensor"><span>RR</span><strong id="bit-right">0</strong></div>
+            </div>
+            <div class="pwm"><span>왼쪽 PWM <strong id="pwm-left">0</strong></span><span>오른쪽 PWM <strong id="pwm-right">0</strong></span></div>
+            <div class="physics"><span>전진 속도 <strong id="speed">0.0</strong> cm/s</span><span>회전 속도 <strong id="yaw">0</strong> °/s</span></div>
+            <div class="telemetry-status"><span id="phase">출발 대기</span><strong id="stall" hidden>회전 정체</strong></div>
+          </div>
+        </section>
+      </aside>
+
+      <section class="card logs" aria-labelledby="log-title">
+        <div class="card-head log-head"><h2 id="log-title">주행 기록</h2><button id="clear-log" class="plain">기록 지우기</button></div>
+        <div class="log-scroll">
+          <table>
+            <thead><tr><th scope="col">경과 시간</th><th scope="col">센서</th><th scope="col">이벤트</th></tr></thead>
+            <tbody id="events"></tbody>
+          </table>
+        </div>
+      </section>
+      <details class="card model">
+        <summary>코스와 물리 모델</summary>
+        <div id="project1-model" hidden>
+          <p>프로젝트 도면 9·10·18쪽의 구간 1 경로를 사용합니다. 차량 크기에 맞춰 암막은 폭 40 cm, 길이 50 cm로 모델링했습니다.</p>
+          <p>LFS 개선본은 조도 변화에 따라 LFS와 RFS를 전환합니다. 모터 출력과 차체의 이동·회전이 모두 멈춘 상태로 1초가 지나면 암막을 제거합니다. 차체가 해당 직선을 벗어나면 암막을 다시 설치합니다.</p>
+          <p>서쪽으로 돌아오는 연결로에서 구간 2에 진입합니다. 차체가 멈추면 출발점에서 다시 주행합니다.</p>
+        </div>
+        <div id="section1-model" hidden>
+          <p>프로젝트 설명 PDF 19쪽의 구간 1 데모 지도에 따라 108 × 156 cm 보드에 선을 배치했습니다. 차량은 위쪽 돌출 직선에서 고리를 향해 출발합니다.</p>
+          <p>LFS 개선본은 유턴을 마친 뒤에도 좌회전 보정 중 새로 감지한 왼쪽 분기를 처리합니다. 코스의 바닥 밝기는 일정합니다.</p>
+        </div>
+        <p id="section3-map-notes">프로젝트 설명 PDF 19쪽과 주행 영상을 바탕으로 구간 3 데모 코스를 그렸습니다. 십자 교차로 간격은 모델에서 70 cm입니다. 기본 배치는 영상에서 첫 교차로에 들어가기 직전의 위치와 방향을 추정해 잡았습니다.</p>
+        <p>차체는 27 × 17 cm입니다. 중앙에서 각 외측 감지점까지의 직선거리는 5 cm이며, 중앙 감지점은 좌우보다 0.7 cm 앞에 있습니다. 좌우 감지점 사이 거리는 약 9.9 cm입니다. 장애물이 없는 라인 추종 시험이며, 센서는 바닥의 4.2 cm 띠를 감지합니다.</p>
+        <div id="section3-code-notes">
+          <p>기본 물리 설정은 영상에서 약 1.4초간 이어진 첫 우회전의 주 회전 구간을 기준으로 맞췄습니다. 일반 주행 중 중앙선을 잃으면 출력을 끄고 새 판독을 기다립니다.</p>
+          <p>R12는 센서값이 문턱값 200보다 큰지만 판별하며, LL·FF·RR의 감지 순서로 주행합니다. 회전 후 010으로 직진하다가 선을 놓치면 직전 경로의 접촉을 확인하고 중앙선을 다시 찾습니다. 유턴 직후에는 새 111이 확인돼야 다음 교차로로 인정합니다.</p>
+          <p>R11의 비교용 코드는 테이프 안에서 점차 커지는 ADC값을 활용합니다. 기존 아날로그 보정 버전의 검증 결과는 Threshold 방식의 성능을 나타내지 않습니다.</p>
+        </div>
+      </details>
+    </div>
+  </main>
+
+  <dialog id="placement-dialog" aria-labelledby="placement-title">
+    <form method="dialog">
+      <h2 id="placement-title">차량 배치</h2>
+      <p>차량이 바라볼 방향을 고르면 그 위치에서 새 주행을 준비합니다.</p>
+      <label class="heading-label" for="heading-select">차량 방향</label>
+      <select id="heading-select">
+        <option value="0">오른쪽</option><option value="90">아래쪽</option>
+        <option value="180">왼쪽</option><option value="270">위쪽</option>
+      </select>
+      <div class="dialog-actions"><button value="cancel" class="secondary">취소</button><button value="place" class="primary">배치 적용</button></div>
+    </form>
+  </dialog>
+  <dialog id="sketch-dialog" class="sketch-dialog" aria-labelledby="sketch-title">
+    <form id="sketch-form">
+      <h2 id="sketch-title">Arduino 주행 코드</h2>
+      <p id="sketch-help">스케치를 붙여 넣거나 .ino 파일을 열 수 있습니다. 실행에는 가상 Arduino Uno의 센서 A0·A1·A2와 기존 모터 핀을 사용합니다.</p>
+      <div class="sketch-tools">
+        <button id="open-sketch-file" type="button" class="secondary">.ino 파일 열기</button>
+        <button id="load-sketch-example" type="button" class="plain">라인 추종 예제</button>
+        <input id="sketch-file" type="file" accept=".ino,.cpp,.txt,text/plain" hidden>
+      </div>
+      <label for="sketch-source" class="sr-only">Arduino 스케치 소스</label>
+      <textarea id="sketch-source" rows="15" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="sketch-help" placeholder="void setup() { … }&#10;void loop() { … }"></textarea>
+      <p id="sketch-error" class="sketch-error" role="alert" hidden></p>
+      <details class="sketch-support">
+        <summary>시뮬레이션 핀과 지원 범위</summary>
+        <p>왼쪽·중앙·오른쪽 센서는 A0·A1·A2입니다. 오른쪽 모터는 PWM 6, 방향 7·3이고 왼쪽 모터는 PWM 5, 방향 4·2입니다. 센서의 아날로그 값은 모형의 선 위에서 800, 선 밖에서 30입니다.</p>
+        <p>기본 Arduino C++의 제어문과 Arduino 핀 입출력, 시간 함수, 로그를 실행합니다. 지원하지 않는 라이브러리와 문법은 오류로 표시됩니다. 코드는 이 브라우저에서 실행됩니다.</p>
+      </details>
+      <div class="dialog-actions">
+        <button id="close-sketch-editor" type="button" class="secondary">취소</button>
+        <button type="submit" class="primary">입력 코드 적용</button>
+      </div>
+    </form>
+  </dialog>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,765 @@
+import { parseSketch } from './sketch-parser.js';
+import { SketchController, validateSketch } from './sketch-runtime.js';
+import { SKETCH_SOURCES } from './sketch-sources.js';
+import { CAR, createCar, readLineReflectance, readSensors, sensorPoints, stepCar } from './physics.js';
+import { COURSES } from './course.js';
+import { ProjectRun } from './project-run.js';
+
+const POLL_MS = 20;
+const DEG = 180 / Math.PI;
+const ROUTE = ['유턴', '우회전', '우회전', '유턴', '좌회전', '좌회전'];
+const COURSE_PRESETS = {
+  section3: [
+    ['r10', 'R10 최신 수정본 · 교차로 정렬'],
+    ['r11', 'R11 최신 수정본 · 반복 정렬 생략'],
+    ['r12', 'R12 최신 수정본 · Threshold 센서 순서'],
+  ],
+  section1: [['lfs', 'LFS 개선본 · 왼쪽 우선 라인 추종']],
+  project1: [['lfsProject', 'LFS 개선본 · 낮은 바퀴 저항 대응']],
+};
+const PROJECT_EVENTS = {
+  curtainLifted: '완전 정지 1초 확인 · 암막 제거',
+  curtainReinstalled: '암막 직선 통과 · 암막 재설치',
+  section2Entered: '구간 2 진입 · 모터 출력 차단',
+  section2Settled: '구간 2 완전 정지',
+};
+const PHASE_LABELS = {
+  JUNCTION_CANDIDATE: '교차로 확인 중',
+  JUNCTION_OPPOSITE: '반대편 센서 감지',
+  JUNCTION_REJECT: '교차로 후보 기각',
+  JUNCTION_UTURN_EXIT_REJECT: '유턴 직후 교차로 후보 기각',
+  ALIGN_UTURN_FWD_RECONTACT: '유턴 전 가로선 재접촉',
+  ENTRY_STOP_FWD: '교차로 접근 · 정지',
+  ENTRY_STOP_OTHER: '교차로 접근 · 정지',
+  ENTRY_STOP_EXTEND: '교차로 접근 · 정지 유지',
+  ADVANCE_BEGIN: '교차로 접근 · 재출발',
+  ADVANCE_OUTER_FALL: '교차로 진입 · 정지',
+  LEFT_ADVANCE_CENTER_FALL: '좌회전 진입 · 중앙 센서 해제',
+  LEFT_LOCAL_RECONTACT: '좌회전 진입 · 가로선 재감지',
+  ENTRY_FORWARD: '회전 진입 · 직진',
+  ENTRY_SENSOR: '회전 진입 · 정지 후 확인',
+  ENTRY_READY: '회전 진입 조건 충족',
+  ENTRY_DRIFT: '정지 중 센서값 변화',
+  ALIGN_DONE: '교차로 정렬 완료',
+  ALIGN_FALLBACK: '교차로 접촉 복구 중',
+  LEFT_RECONTACT_B: '좌회전 · 왼쪽 바퀴 후진',
+  RIGHT_RECONTACT_A: '우회전 · 오른쪽 바퀴 후진',
+  LEFT_TURN_A: '좌회전 · 오른쪽 바퀴 전진',
+  RIGHT_TURN_B: '우회전 · 왼쪽 바퀴 전진',
+  UTURN_STAGE_1: '유턴 1단계 · 진입',
+  UTURN_SIDE_RECOVERY: '유턴 1단계 · 외측 센서로 복구',
+  UTURN_STAGE_2: '유턴 2단계 · 왼쪽 바퀴 후진',
+  UTURN_STAGE_3: '유턴 3단계 · 직진',
+  UTURN_WIDE_CROSS_STOP: '유턴 · 가로선 통과 확인',
+  UTURN_STAGE_4: '유턴 4단계 · 중앙 재감지',
+  UTURN_CROSSING_UNCONFIRMED: '유턴 중단 · 가로선 통과 미확인',
+  UTURN_EXIT_WRONG_ORDER: '유턴 중단 · 출구 센서 순서 불일치',
+  ROUTE_ACTION_DONE: '교차로 동작 완료',
+  TURN_ADC_PEAK_PASSED: '회전 · 중앙 센서 ADC 최대점 통과',
+  TURN_LOCAL_PEAK: '회전 · 현재 띠에서 중앙 반사값 정점 확인',
+  EXIT_TRIM: '회전 출구 · 중앙 센서값으로 보정',
+  EXIT_TRIM_STALLED: '회전 출구 · 보정 중단',
+  EXIT_RECOVERY: '회전 출구 · 주행선 재탐색',
+  EXIT_RETRACE_LOST: '회전 출구 · 후진 중 선 재확인 실패',
+  EXIT_RECONNECTED: '회전 출구 · 중앙선 재확인',
+  EXIT_NOT_FOUND: '회전 출구 · 복구 중단',
+  LINE_LOST: '중앙선 감지 끊김 · 모터 정지',
+  TURN_EXIT_TIMEOUT: '회전 출구 탐색 시간 초과',
+  TURN_RECONTACT_TIMEOUT: '회전 전 선 재감지 시간 초과',
+  TURN_APPROACH_TIMEOUT: '회전 진입 시간 초과',
+};
+const MAX_SKETCH_BYTES = 100_000;
+const EXAMPLE_SKETCH = `// LL·FF·RR: A0·A1·A2, 오른쪽 모터: 6/7/3, 왼쪽: 5/4/2
+void drive(int left, int right) {
+  digitalWrite(7, HIGH);
+  digitalWrite(3, LOW);
+  digitalWrite(4, HIGH);
+  digitalWrite(2, LOW);
+  analogWrite(5, left);
+  analogWrite(6, right);
+}
+
+void setup() {
+  pinMode(6, OUTPUT);
+  pinMode(7, OUTPUT);
+  pinMode(3, OUTPUT);
+  pinMode(5, OUTPUT);
+  pinMode(4, OUTPUT);
+  pinMode(2, OUTPUT);
+}
+
+void loop() {
+  bool left = analogRead(A0) > 200;
+  bool center = analogRead(A1) > 200;
+  bool right = analogRead(A2) > 200;
+
+  if (center) drive(90, 90);
+  else if (left) drive(0, 120);
+  else if (right) drive(120, 0);
+  else drive(0, 0);
+  delay(20);
+}
+`;
+const statusLabels = { ready: '준비', running: '주행 중', paused: '일시정지', stopped: '중단' };
+const sensorMasks = [4, 2, 1];
+const ui = Object.fromEntries(
+  Array.from(document.querySelectorAll('[id]'), (element) => [element.id, element]),
+);
+const canvas = ui.track;
+const ctx = canvas.getContext('2d');
+const settings = {};
+let car, controller, bits, elapsed, status, trail, routeIndexShown;
+let activeCourse = COURSES.section3;
+let activeSketch;
+let projectRun;
+const sketchesByCourse = new Map();
+let lastCustomSource = EXAMPLE_SKETCH;
+let noticeShown = '';
+let placing = false;
+let pendingPose;
+let carry = 0;
+let lastFrame = 0;
+let frameId = 0;
+let view;
+const events = [];
+let logDirty = true;
+
+const routeItems = ROUTE.map((action, index) => {
+  const item = document.createElement('li');
+  const number = document.createElement('span');
+  number.className = 'route-index';
+  number.textContent = index + 1;
+  item.append(number, action);
+  ui.route.append(item);
+  return item;
+});
+
+function timeText(ms) {
+  const totalSeconds = Math.floor(ms / 1000);
+  const minute = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
+  const second = String(totalSeconds % 60).padStart(2, '0');
+  return minute + ':' + second + '.' + String(Math.floor((ms % 1000) / 10)).padStart(2, '0');
+}
+
+function addEvent(label, pattern) {
+  const sample = Number.isInteger(pattern) && pattern >= 0 && pattern <= 7 ? pattern : bits;
+  events.unshift({ label, pattern: sample, at: elapsed });
+  if (events.length > 90) events.pop();
+  logDirty = true;
+}
+
+function renderLog() {
+  if (!logDirty) return;
+  logDirty = false;
+  const rows = events.map(({ label, pattern, at }) => {
+    const row = document.createElement('tr');
+    for (const value of [timeText(at), pattern.toString(2).padStart(3, '0'), label]) {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      row.append(cell);
+    }
+    return row;
+  });
+  if (!rows.length) {
+    const row = document.createElement('tr');
+    const cell = document.createElement('td');
+    cell.colSpan = 3;
+    cell.textContent = '주행 기록이 아직 없습니다.';
+    row.append(cell);
+    rows.push(row);
+  }
+  ui.events.replaceChildren(...rows);
+}
+
+function reset(pose = activeCourse.launch, nextStatus = 'ready') {
+  cancelAnimationFrame(frameId);
+  frameId = 0;
+  carry = 0;
+  lastFrame = 0;
+  status = nextStatus;
+  elapsed = 0;
+  car = createCar(pose);
+  projectRun = activeCourse.project ? new ProjectRun(activeCourse.project) : null;
+  controller = new SketchController(activeSketch.program, addEvent, {
+    projectLifecycle: activeSketch.projectLifecycle,
+  });
+  bits = readSensors(car, activeCourse.segments, activeCourse.tapeWidth);
+  trail = [{ x: car.x, y: car.y }];
+  routeIndexShown = -1;
+  setSketchNotice('');
+  events.length = 0;
+  logDirty = true;
+  renderLog();
+  redraw();
+}
+
+function advance() {
+  if (projectRun?.section2 === 'settled') {
+    reset(activeCourse.launch, status);
+    addEvent('구간 2 정지 완료 · 출발점에서 재시작', bits);
+    return false;
+  }
+
+  const { segments, tapeWidth, view: bounds } = activeCourse;
+  const reading = readSensors(car, segments, tapeWidth);
+  bits = reading;
+  const previousX = car.x;
+  if (!projectRun?.section2) {
+    let adc = activeSketch.useReflectance ? readLineReflectance(car, segments, tapeWidth) : undefined;
+    if (projectRun) {
+      if (projectRun.enterCurtain(car, elapsed)) addEvent('암막 진입 · 조도 변화', bits);
+      // Sparse ADC leaves the original binary line readings in A0–A2 intact.
+      adc ??= [];
+      adc[5] = projectRun.lightAdc;
+    }
+    controller.update(reading, adc);
+  }
+  stepCar(car, controller.leftPWM, controller.rightPWM, settings, POLL_MS / 1000);
+  elapsed += POLL_MS;
+
+  const projectEvent = projectRun?.afterMotion(car, previousX, controller.leftPWM === 0 && controller.rightPWM === 0, elapsed);
+  if (projectEvent === 'section2Entered') controller.stop();
+  if (projectEvent) addEvent(PROJECT_EVENTS[projectEvent], bits);
+
+  const lastPoint = trail.at(-1);
+  if (Math.hypot(lastPoint.x - car.x, lastPoint.y - car.y) >= 0.6) {
+    trail.push({ x: car.x, y: car.y });
+    if (trail.length > 2200) trail.shift();
+  }
+
+  if (controller.stopped) {
+    status = 'stopped';
+  } else if (car.x < bounds.minX || car.x > bounds.maxX || car.y < bounds.minY || car.y > bounds.maxY) {
+    status = 'stopped';
+    controller.phase = '코스 표시 범위 이탈';
+    addEvent(controller.phase, bits);
+  }
+  // Draw a stationary frame before returning the car to the start.
+  return projectEvent !== 'section2Settled';
+}
+
+function animate(now) {
+  if (status !== 'running') return;
+  const playback = Number(ui.rate.value);
+  if (lastFrame !== 0) carry += Math.min(120, now - lastFrame) * playback;
+  lastFrame = now;
+  while (carry >= POLL_MS && status === 'running') {
+    carry -= POLL_MS;
+    if (!advance()) break;
+  }
+  redraw();
+  frameId = status === 'running' ? requestAnimationFrame(animate) : 0;
+}
+
+function pause() {
+  if (status === 'running') {
+    status = 'paused';
+    cancelAnimationFrame(frameId);
+    frameId = 0;
+    redraw();
+  }
+}
+
+function setPlacing(enabled) {
+  placing = enabled;
+  if (enabled) pause();
+  ui.place.setAttribute('aria-pressed', String(placing));
+  ui['map-wrap'].classList.toggle('placing', placing);
+  ui['map-hint'].hidden = !placing;
+}
+
+function redraw() {
+  ui.status.dataset.status = status;
+  ui['status-label'].textContent = statusLabels[status];
+  ui.clock.textContent = timeText(elapsed);
+  ui.play.disabled = status === 'stopped';
+  ui.step.disabled = status === 'running' || status === 'stopped';
+  ui['play-icon'].textContent = status === 'running' ? 'Ⅱ' : '▶';
+  ui['play-label'].textContent = status === 'running' ? '일시정지' : status === 'paused' ? '이어서 주행' : '주행 시작';
+
+  if (projectRun) {
+    let label = '암막 설치됨';
+    if (projectRun.section2 === 'settled') label = '구간 2 · 정지 완료';
+    else if (projectRun.section2 === 'stopping') label = '구간 2 · 감속 중';
+    else if (projectRun.curtain === 'lifted') label = '암막 제거됨';
+    else if (projectRun.restingSince !== null) label = '완전 정지 · 암막 제거 대기';
+    else if (projectRun.curtain === 'occupied') label = '암막 안 · 정지 확인 중';
+    if (ui['project-state'].textContent !== label) ui['project-state'].textContent = label;
+  }
+
+  [ui['bit-left'], ui['bit-center'], ui['bit-right']].forEach((element, index) => {
+    const enabled = (bits & sensorMasks[index]) !== 0;
+    element.textContent = enabled ? '1' : '0';
+    element.parentElement.classList.toggle('on', enabled);
+  });
+  ui['pwm-left'].textContent = status === 'stopped' ? 0 : controller.leftPWM;
+  ui['pwm-right'].textContent = status === 'stopped' ? 0 : controller.rightPWM;
+  ui.speed.textContent = car.forwardSpeed.toFixed(1);
+  ui.yaw.textContent = (car.angularVelocity * DEG).toFixed(0);
+  const phaseTag = controller.phase.split(' ')[0];
+  ui.phase.textContent = activeSketch.key !== 'custom' && Object.hasOwn(PHASE_LABELS, phaseTag)
+    ? PHASE_LABELS[phaseTag] : controller.phase;
+  if (controller.error) setSketchNotice(errorText(controller.error));
+  ui.stall.hidden = status === 'stopped' || !car.steeringStalled;
+
+  if (routeIndexShown !== controller.routeIndex) {
+    routeItems.forEach((item, index) => {
+      if (index === controller.routeIndex) item.setAttribute('aria-current', 'step');
+      else item.removeAttribute('aria-current');
+    });
+    routeIndexShown = controller.routeIndex;
+  }
+  renderLog();
+  draw();
+}
+
+function updateParameter(element, output, key) {
+  settings[key] = Number(element.value);
+  output.textContent = element.value + '%';
+  element.style.setProperty('--fill', output.textContent);
+  if (car) redraw();
+}
+
+function fitView(width, height) {
+  const bounds = activeCourse.view;
+  const worldWidth = bounds.maxX - bounds.minX;
+  const worldHeight = bounds.maxY - bounds.minY;
+  const padding = 15;
+  const scale = Math.min((width - padding * 2) / worldWidth, (height - padding * 2) / worldHeight);
+  return {
+    scale,
+    ox: (width - worldWidth * scale) / 2 - bounds.minX * scale,
+    oy: (height - worldHeight * scale) / 2 - bounds.minY * scale,
+  };
+}
+
+function pathLine(x0, y0, x1, y1) {
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x1, y1);
+  ctx.stroke();
+}
+
+function roundBox(x, y, w, h, radius) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, radius);
+}
+
+function drawBoard() {
+  const { board, start, segments, tapeWidth, junctions } = activeCourse;
+  ctx.lineWidth = 0.38;
+  ctx.strokeStyle = '#cfdadd';
+  ctx.fillStyle = '#f3f6f6';
+  roundBox(board.minX, board.minY, board.maxX - board.minX, board.maxY - board.minY, 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.save();
+  ctx.clip();
+  for (let x = Math.ceil(board.minX / 10) * 10; x <= board.maxX; x += 10) {
+    pathLine(x, board.minY, x, board.maxY);
+  }
+  for (let y = Math.ceil(board.minY / 10) * 10; y <= board.maxY; y += 10) {
+    pathLine(board.minX, y, board.maxX, y);
+  }
+  ctx.restore();
+
+  ctx.strokeStyle = '#212830';
+  ctx.lineWidth = tapeWidth;
+  ctx.lineCap = 'round';
+  for (const [x0, y0, x1, y1] of segments) pathLine(x0, y0, x1, y1);
+  ctx.lineCap = 'butt';
+
+  if (projectRun) drawProjectMarkers();
+
+  ctx.lineWidth = 0.4;
+  ctx.textBaseline = 'top';
+  ctx.font = '600 4.3px "Malgun Gothic", "Noto Sans KR", sans-serif';
+  for (const { x, y, label } of junctions) {
+    const right = x + 5;
+    const bottom = y + 5;
+    const w = ctx.measureText(label).width + 4;
+    roundBox(right, bottom, w, 7.3, 1.25);
+    ctx.strokeStyle = '#c4d3d7';
+    ctx.fillStyle = '#f8fafb';
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#37555f';
+    ctx.fillText(label, right + 2, bottom + 1.5);
+  }
+
+  ctx.setLineDash([1.2, 1.25]);
+  ctx.lineWidth = 0.55;
+  ctx.strokeStyle = '#096862';
+  const markerX = Math.sin(start.heading);
+  const markerY = -Math.cos(start.heading);
+  pathLine(start.x + 3.5 * markerX, start.y + 3.5 * markerY,
+    start.x + 11.5 * markerX, start.y + 11.5 * markerY);
+  ctx.setLineDash([]);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#116a65';
+  ctx.fillText('출발', start.x + 16 * markerX, start.y + 12.6 * markerY - 2 * Math.abs(markerX));
+  ctx.textAlign = 'start';
+}
+
+function drawProjectMarkers() {
+  const { section2Entry, curtain } = projectRun.layout;
+  ctx.save();
+  ctx.font = '600 5px "Malgun Gothic", "Noto Sans KR", sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.strokeStyle = '#147381';
+  ctx.lineWidth = 0.8;
+  ctx.setLineDash([2, 1.2]);
+  pathLine(section2Entry.maxX, section2Entry.minY, section2Entry.maxX, section2Entry.maxY);
+  ctx.fillStyle = '#174d61';
+  ctx.textAlign = 'right';
+  ctx.fillText('구간 2', section2Entry.maxX - 3, section2Entry.maxY + 2.5);
+  ctx.textAlign = 'left';
+
+  const lifted = projectRun.curtain === 'lifted';
+  ctx.setLineDash(lifted ? [2, 1.2] : []);
+  roundBox(curtain.minX, curtain.minY, curtain.maxX - curtain.minX, curtain.maxY - curtain.minY, 2);
+  if (!lifted) {
+    ctx.fillStyle = '#263b54a6';
+    ctx.fill();
+  }
+  ctx.strokeStyle = lifted ? '#667e89' : '#223247';
+  ctx.stroke();
+  ctx.fillStyle = '#30455b';
+  ctx.fillText(lifted ? '암막 제거' : '암막', curtain.maxX + 3, (curtain.minY + curtain.maxY) / 2);
+  ctx.restore();
+}
+
+function drawTrail() {
+  if (trail.length < 2) return;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(trail[0].x, trail[0].y);
+  for (const point of trail.slice(1)) ctx.lineTo(point.x, point.y);
+  ctx.lineTo(car.x, car.y);
+  ctx.strokeStyle = '#f6fffc';
+  ctx.lineWidth = 1.75;
+  ctx.stroke();
+  ctx.strokeStyle = '#009c89';
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
+}
+
+function drawCar() {
+  ctx.save();
+  ctx.translate(car.x, car.y);
+  ctx.rotate(car.heading);
+  ctx.lineWidth = 0.5;
+
+  const signs = [-1, 1];
+  const halfLength = CAR.length / 2;
+  const halfWidth = CAR.width / 2;
+  const wheelWidth = 3.7;
+  const wheelLength = 6.6;
+  for (const front of signs) {
+    const x = front * CAR.wheelbase / 2 - wheelLength / 2;
+    for (const side of signs) {
+      const y = side * CAR.trackWidth / 2 - wheelWidth / 2;
+      ctx.fillStyle = '#16232d';
+      roundBox(x, y, wheelLength, wheelWidth, 1);
+      ctx.fill();
+      ctx.lineWidth = 0.32;
+      ctx.strokeStyle = '#52636c';
+      for (let inset = 1.4; inset < wheelLength - 0.8; inset += 1.15) {
+        pathLine(x + inset, y + 0.35, x + inset, y + wheelWidth - 0.35);
+      }
+    }
+  }
+  ctx.lineWidth = 0.55;
+  ctx.strokeStyle = '#0b484a';
+  ctx.fillStyle = '#287c78';
+  roundBox(-halfLength, -halfWidth + 1.9, CAR.length, CAR.width - 3.8, 2.3);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#67aaa3';
+  roundBox(-9, -4.3, 17, 8.6, 1.8);
+  ctx.fill();
+  ctx.fillStyle = '#d4e9e5';
+  roundBox(3.7, -3.1, 4.6, 6.2, 0.8);
+  ctx.fill();
+  ctx.fillStyle = '#15706c';
+  roundBox(-7.4, -2.8, 8, 5.6, 0.7);
+  ctx.fill();
+  ctx.fillStyle = '#e8eee6';
+  ctx.beginPath();
+  ctx.moveTo(11.8, 0);
+  ctx.lineTo(9.25, -1.6);
+  ctx.lineTo(9.25, 1.6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  if (!ui['show-sensors'].checked) return;
+  sensorPoints(car).forEach((point, index) => {
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, 1.48, 0, 2 * Math.PI);
+    ctx.fillStyle = bits & sensorMasks[index] ? '#8cf2c0' : '#f0f3f3';
+    ctx.fill();
+    ctx.lineWidth = 0.55;
+    ctx.strokeStyle = '#0f4d52';
+    ctx.stroke();
+  });
+}
+
+function drawScale(width, height) {
+  const size = 10 * view.scale;
+  const x = width - size - 23;
+  const y = height - 20;
+  ctx.strokeStyle = '#56707b';
+  ctx.lineWidth = 1.4;
+  pathLine(x, y, x + size, y);
+  pathLine(x, y - 3, x, y + 3);
+  pathLine(x + size, y - 3, x + size, y + 3);
+  ctx.fillStyle = '#47616e';
+  ctx.font = '11px Consolas, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.fillText('10 cm', x + size / 2, y - 5);
+}
+
+function draw() {
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (width <= 30 || height <= 30) return;
+  const ratio = Math.min(2, window.devicePixelRatio || 1);
+  const pixelWidth = Math.round(width * ratio);
+  const pixelHeight = Math.round(height * ratio);
+  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+    canvas.width = pixelWidth;
+    canvas.height = pixelHeight;
+  }
+  view = fitView(width, height);
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.fillStyle = '#e7edef';
+  ctx.fillRect(0, 0, width, height);
+  ctx.save();
+  ctx.translate(view.ox, view.oy);
+  ctx.scale(view.scale, view.scale);
+  drawBoard();
+  if (ui['show-trail'].checked) drawTrail();
+  drawCar();
+  ctx.restore();
+  drawScale(width, height);
+}
+
+function errorText(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function setSketchNotice(message) {
+  if (noticeShown === message) return;
+  noticeShown = message;
+  ui['sketch-notice'].textContent = message;
+  ui['sketch-notice'].hidden = !message;
+}
+
+function setEditorError(message = '') {
+  ui['sketch-error'].textContent = message;
+  ui['sketch-error'].hidden = !message;
+}
+
+function updateCoursePicker(course) {
+  ui['course-select'].value = course.id;
+  ui['active-section'].textContent = course.label;
+  ui['course-title'].textContent = course.title ?? course.label + ' 연습 코스';
+  ui['course-subtitle'].textContent = course.project ? '프로젝트 지도 · 검은 띠 4.2 cm' : '프로젝트 데모 지도 · 검은 띠 4.2 cm';
+  const section3 = course.id === 'section3';
+  ui['section1-model'].hidden = course.id !== 'section1';
+  ui['project1-model'].hidden = !course.project;
+  ui['project-state'].hidden = !course.project;
+  ui['section3-map-notes'].hidden = !section3;
+  ui['section3-code-notes'].hidden = !section3;
+
+  const options = [...COURSE_PRESETS[course.id], ['custom', '직접 입력']].map(([key, label]) => {
+    const option = document.createElement('option');
+    option.value = key;
+    option.textContent = label;
+    return option;
+  });
+  ui['sketch-version'].replaceChildren(...options);
+}
+
+function activateSketch(key, source, course = activeCourse) {
+  if (new TextEncoder().encode(source).length > MAX_SKETCH_BYTES) {
+    throw new Error('스케치는 100 KB 이하로 입력해 주세요.');
+  }
+  const program = parseSketch(source);
+  validateSketch(program);
+
+  const useReflectance = program.globals.some(block => block.items?.some(item =>
+    item.name === 'simulate_line_reflectance' && item.init?.value === true,
+  ));
+  if (activeCourse !== course) updateCoursePicker(course);
+  activeCourse = course;
+  const projectLifecycle = course.id === 'section3' && key !== 'custom';
+  activeSketch = { key, source, program, useReflectance, projectLifecycle };
+  sketchesByCourse.set(course.id, activeSketch);
+  ui['sketch-version'].value = key;
+  const label = {
+    custom: '입력 코드',
+    lfs: 'LFS 개선본',
+    lfsProject: 'LFS 개선본 · 프로젝트 구간 1',
+  }[key] ?? key.toUpperCase() + ' 최신 수정본';
+  ui['active-sketch-name'].textContent = label;
+  ui['route-bar'].hidden = !projectLifecycle;
+  ui['straight-start'].hidden = !projectLifecycle;
+  setPlacing(false);
+  reset();
+}
+
+function openSketchEditor(source) {
+  pause();
+  setPlacing(false);
+  setEditorError();
+  ui['sketch-source'].value = source;
+  ui['sketch-dialog'].showModal();
+  ui['sketch-source'].focus();
+}
+
+ui['course-select'].addEventListener('change', () => {
+  const course = COURSES[ui['course-select'].value];
+  const previous = sketchesByCourse.get(course.id);
+  const [[defaultKey]] = COURSE_PRESETS[course.id];
+  try {
+    if (previous) activateSketch(previous.key, previous.source, course);
+    else activateSketch(defaultKey, SKETCH_SOURCES[defaultKey], course);
+  } catch (error) {
+    ui['course-select'].value = activeCourse.id;
+    setSketchNotice(errorText(error));
+  }
+});
+
+ui['sketch-version'].addEventListener('change', () => {
+  const requested = ui['sketch-version'].value;
+  if (requested === 'custom') {
+    ui['sketch-version'].value = activeSketch.key;
+    openSketchEditor(lastCustomSource);
+    return;
+  }
+  try {
+    activateSketch(requested, SKETCH_SOURCES[requested]);
+  } catch (error) {
+    ui['sketch-version'].value = activeSketch.key;
+    setSketchNotice(errorText(error));
+  }
+});
+ui['edit-sketch'].addEventListener('click', () => openSketchEditor(activeSketch.source));
+ui['close-sketch-editor'].addEventListener('click', () => ui['sketch-dialog'].close());
+ui['load-sketch-example'].addEventListener('click', () => {
+  ui['sketch-source'].value = EXAMPLE_SKETCH;
+  setEditorError();
+  ui['sketch-source'].focus();
+});
+ui['open-sketch-file'].addEventListener('click', () => {
+  ui['sketch-file'].value = '';
+  ui['sketch-file'].click();
+});
+ui['sketch-file'].addEventListener('change', async () => {
+  const file = ui['sketch-file'].files[0];
+  if (!file) return;
+  if (file.size > MAX_SKETCH_BYTES) {
+    setEditorError('스케치는 100 KB 이하로 입력해 주세요.');
+    return;
+  }
+  try {
+    const source = await file.text();
+    if (ui['sketch-dialog'].open && ui['sketch-file'].files[0] === file) {
+      ui['sketch-source'].value = source;
+      setEditorError();
+      ui['sketch-source'].focus();
+    }
+  } catch {
+    setEditorError('파일을 읽을 수 없습니다.');
+  }
+});
+ui['sketch-form'].addEventListener('submit', (event) => {
+  event.preventDefault();
+  const source = ui['sketch-source'].value;
+  try {
+    activateSketch('custom', source);
+    lastCustomSource = source;
+    ui['sketch-dialog'].close();
+  } catch (error) {
+    setEditorError(errorText(error));
+  }
+});
+
+ui.play.addEventListener('click', () => {
+  if (status === 'running') {
+    pause();
+  } else if (status !== 'stopped') {
+    setPlacing(false);
+    lastFrame = 0;
+    status = 'running';
+    redraw();
+    frameId = requestAnimationFrame(animate);
+  }
+});
+ui.step.addEventListener('click', () => {
+  if (status === 'stopped' || status === 'running') return;
+  setPlacing(false);
+  status = 'paused';
+  advance();
+  redraw();
+});
+ui.reset.addEventListener('click', () => {
+  setPlacing(false);
+  reset();
+});
+ui['straight-start'].addEventListener('click', () => {
+  setPlacing(false);
+  reset(activeCourse.start);
+});
+ui['clear-log'].addEventListener('click', () => {
+  events.length = 0;
+  logDirty = true;
+  renderLog();
+});
+ui['show-trail'].addEventListener('change', draw);
+ui['show-sensors'].addEventListener('change', draw);
+ui.place.addEventListener('click', () => setPlacing(!placing));
+canvas.addEventListener('click', (event) => {
+  if (!placing || !view) return;
+  const box = canvas.getBoundingClientRect();
+  const x = (event.clientX - box.left - view.ox) / view.scale;
+  const y = (event.clientY - box.top - view.oy) / view.scale;
+  const { board } = activeCourse;
+  pendingPose = {
+    x: Math.min(board.maxX, Math.max(board.minX, x)),
+    y: Math.min(board.maxY, Math.max(board.minY, y)),
+  };
+  ui['placement-dialog'].returnValue = '';
+  ui['placement-dialog'].showModal();
+});
+ui['placement-dialog'].addEventListener('close', () => {
+  if (ui['placement-dialog'].returnValue === 'place' && pendingPose) {
+    reset({ ...pendingPose, heading: Number(ui['heading-select'].value) / DEG });
+    addEvent('차량 시작 위치 변경', bits);
+    renderLog();
+  }
+  pendingPose = undefined;
+  setPlacing(false);
+});
+for (const [id, key] of [
+  ['power', 'motorPower'],
+  ['start-acceleration', 'startAcceleration'],
+  ['stop-braking', 'stopBraking'],
+  ['idle-wheel-resistance', 'idleWheelResistance'],
+  ['grip', 'lateralGrip'],
+  ['rolling-resistance', 'rollingResistance'],
+]) {
+  const input = ui[id];
+  const output = ui[id + '-value'];
+  const sync = () => updateParameter(input, output, key);
+  input.addEventListener('input', sync);
+  sync();
+}
+new ResizeObserver(draw).observe(canvas);
+activateSketch('r10', SKETCH_SOURCES.r10);
