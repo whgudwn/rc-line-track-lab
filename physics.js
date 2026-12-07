@@ -165,7 +165,7 @@ function distanceSquaredToLine(x, y, x0, y0, x1, y1) {
   return (x - x0 - fraction * dx) ** 2 + (y - y0 - fraction * dy) ** 2;
 }
 
-export function readSensors(car, segments, tapeWidth = 4.2) {
+export function readSensors(car, segments, tapeWidth = 3.2) {
   const radiusSquared = (tapeWidth / 2) ** 2;
   return sensorPoints(car).reduce((bits, { x, y }) => {
     const onTape = segments.some(([x0, y0, x1, y1]) => distanceSquaredToLine(x, y, x0, y0, x1, y1) <= radiusSquared);
