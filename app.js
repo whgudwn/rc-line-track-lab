@@ -397,10 +397,13 @@ function updateSection3Panel() {
   if (ui['s3-result'].textContent !== result) ui['s3-result'].textContent = result;
 }
 
-function updateParameter(element, output, key) {
-  settings[key] = Number(element.value);
-  output.textContent = element.value + '%';
-  element.style.setProperty('--fill', output.textContent);
+// 슬라이더와 숫자 입력란 중 하나가 바뀌면 다른 쪽을 맞추고 값을 적용한다(0~100%).
+function updateParameter(value, slider, field, key) {
+  const number = Math.min(100, Math.max(0, Number(value)));
+  settings[key] = number;
+  slider.value = String(number);
+  if (document.activeElement !== field) field.value = String(number);
+  slider.style.setProperty('--fill', number + '%');
   if (car) redraw();
 }
 
@@ -1011,11 +1014,25 @@ for (const [id, key] of [
   ['grip', 'lateralGrip'],
   ['rolling-resistance', 'rollingResistance'],
 ]) {
-  const input = ui[id];
-  const output = ui[id + '-value'];
-  const sync = () => updateParameter(input, output, key);
-  input.addEventListener('input', sync);
-  sync();
+  const slider = ui[id];
+  const field = ui[id + '-value'];
+  slider.addEventListener('input', () => updateParameter(slider.value, slider, field, key));
+  // 타이핑 중에는 숫자로 읽히는 값만 바로 적용하고, 입력을 마치면 0~100 범위로 정리한다.
+  field.addEventListener('input', () => {
+    if (field.value.trim() !== '' && Number.isFinite(Number(field.value))) {
+      updateParameter(field.value, slider, field, key);
+    }
+  });
+  field.addEventListener('change', () => {
+    const typed = Number(field.value);
+    const value = field.value.trim() !== '' && Number.isFinite(typed) ? typed : settings[key];
+    updateParameter(value, slider, field, key);
+    field.value = String(settings[key]);
+  });
+  field.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') field.blur();
+  });
+  updateParameter(slider.value, slider, field, key);
 }
 new ResizeObserver(draw).observe(canvas);
 activateSketch('r10', SKETCH_SOURCES.r10);

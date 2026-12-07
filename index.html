@@ -114,37 +114,37 @@
             </div>
             <div class="separator"></div>
             <div class="parameter">
-              <label for="power">모터 출력 <span>· 건전지</span></label><output for="power" id="power-value">82%</output>
+              <label for="power">모터 출력 <span>· 건전지</span></label><span class="value-input"><input type="number" id="power-value" min="0" max="100" step="any" inputmode="decimal" value="82" aria-label="모터 출력 값(%)"><span aria-hidden="true">%</span></span>
               <input type="range" id="power" min="0" max="100" value="82" aria-describedby="power-hint">
               <div class="range-labels"><span>방전</span><span>최대 출력</span></div>
               <p id="power-hint">같은 PWM에서도 실제 구동력이 달라집니다.</p>
             </div>
             <div class="parameter">
-              <label for="start-acceleration">출발 가속</label><output for="start-acceleration" id="start-acceleration-value">74%</output>
+              <label for="start-acceleration">출발 가속</label><span class="value-input"><input type="number" id="start-acceleration-value" min="0" max="100" step="any" inputmode="decimal" value="74" aria-label="출발 가속 값(%)"><span aria-hidden="true">%</span></span>
               <input type="range" id="start-acceleration" min="0" max="100" value="74" aria-describedby="start-acceleration-hint">
               <div class="range-labels"><span>천천히</span><span>빠르게</span></div>
               <p id="start-acceleration-hint">높을수록 바퀴가 목표 출력에 빨리 도달합니다.</p>
             </div>
             <div class="parameter">
-              <label for="stop-braking">출력 차단 감속</label><output for="stop-braking" id="stop-braking-value">45%</output>
+              <label for="stop-braking">출력 차단 감속</label><span class="value-input"><input type="number" id="stop-braking-value" min="0" max="100" step="any" inputmode="decimal" value="45" aria-label="출력 차단 감속 값(%)"><span aria-hidden="true">%</span></span>
               <input type="range" id="stop-braking" min="0" max="100" value="45" aria-describedby="stop-braking-hint">
               <div class="range-labels"><span>약하게</span><span>강하게</span></div>
               <p id="stop-braking-hint">높을수록 양쪽 모터 PWM이 0이 된 뒤 덜 밀립니다.</p>
             </div>
             <div class="parameter">
-              <label for="idle-wheel-resistance">비구동 바퀴 저항</label><output for="idle-wheel-resistance" id="idle-wheel-resistance-value">75%</output>
+              <label for="idle-wheel-resistance">비구동 바퀴 저항</label><span class="value-input"><input type="number" id="idle-wheel-resistance-value" min="0" max="100" step="any" inputmode="decimal" value="75" aria-label="비구동 바퀴 저항 값(%)"><span aria-hidden="true">%</span></span>
               <input type="range" id="idle-wheel-resistance" min="0" max="100" value="75" aria-describedby="idle-wheel-resistance-hint">
               <div class="range-labels"><span>낮음</span><span>높음</span></div>
               <p id="idle-wheel-resistance-hint">한쪽만 구동할 때 적용됩니다. 높일수록 반대쪽 바퀴가 덜 끌려가 회전반경이 작아집니다.</p>
             </div>
             <div class="parameter">
-              <label for="grip">좌우 마찰</label><output for="grip" id="grip-value">97%</output>
+              <label for="grip">좌우 마찰</label><span class="value-input"><input type="number" id="grip-value" min="0" max="100" step="any" inputmode="decimal" value="97" aria-label="좌우 마찰 값(%)"><span aria-hidden="true">%</span></span>
               <input type="range" id="grip" min="0" max="100" value="97" aria-describedby="grip-hint">
               <div class="range-labels"><span>낮음</span><span>높음</span></div>
               <p id="grip-hint">높을수록 네 바퀴가 옆으로 미끄러지기 어렵습니다.</p>
             </div>
             <div class="parameter">
-              <label for="rolling-resistance">앞뒤 마찰</label><output for="rolling-resistance" id="rolling-resistance-value">60%</output>
+              <label for="rolling-resistance">앞뒤 마찰</label><span class="value-input"><input type="number" id="rolling-resistance-value" min="0" max="100" step="any" inputmode="decimal" value="60" aria-label="앞뒤 마찰 값(%)"><span aria-hidden="true">%</span></span>
               <input type="range" id="rolling-resistance" min="0" max="100" value="60" aria-describedby="rolling-resistance-hint">
               <div class="range-labels"><span>낮음</span><span>높음</span></div>
               <p id="rolling-resistance-hint">높을수록 직진·후진이 느려지고, 모터 출력 차단 후 덜 밀립니다.</p>
