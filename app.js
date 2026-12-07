@@ -569,7 +569,7 @@ function updateCoursePicker(course) {
   ui['course-select'].value = course.id;
   ui['active-section'].textContent = course.label;
   ui['course-title'].textContent = course.title ?? course.label + ' 연습 코스';
-  ui['course-subtitle'].textContent = course.project ? '프로젝트 지도 · 검은 띠 4.2 cm' : '프로젝트 데모 지도 · 검은 띠 4.2 cm';
+  ui['course-subtitle'].textContent = course.project ? '프로젝트 지도 · 검은 띠 3.2 cm' : '프로젝트 데모 지도 · 검은 띠 3.2 cm';
   const section3 = course.id === 'section3';
   ui['section1-model'].hidden = course.id !== 'section1';
   ui['project1-model'].hidden = !course.project;
