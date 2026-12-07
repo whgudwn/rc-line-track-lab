@@ -19,9 +19,10 @@ const COURSE_PRESETS = {
     ['r11', 'R11 최신 수정본 · 반복 정렬 생략'],
     ['r12', 'R12 최신 수정본 · Threshold 센서 순서'],
   ],
-  section1: [['lfs', 'LFS 개선본 · 왼쪽 우선 라인 추종']],
-  project1: [['lfsProject', 'LFS 개선본 · 낮은 바퀴 저항 대응']],
+  section1: [['lfs', 'LFS 통합본 · 연습·프로젝트 구간 1 공통']],
+  project1: [['lfs', 'LFS 통합본 · 연습·프로젝트 구간 1 공통']],
   project3: [['s3mission', '구간 3 전체 주행 · rev6 기반']],
+  projectFull: [['projectFull', '프로젝트 전체 · 구간 1 LFS → 구간 3 rev6']],
 };
 const PROJECT_EVENTS = {
   curtainLifted: '완전 정지 1초 확인 · 암막 제거',
@@ -106,7 +107,7 @@ const PHASE_LABELS = {
   PAUSED: '블루투스 stop · 일시 정지',
   RESUMED: '블루투스 start · 주행 재개',
 };
-const MAX_SKETCH_BYTES = 100_000;
+const MAX_SKETCH_BYTES = 200_000;
 const EXAMPLE_SKETCH = `// LL·FF·RR: A0·A1·A2, 오른쪽 모터: 6/7/3, 왼쪽: 5/4/2
 void drive(int left, int right) {
   digitalWrite(7, HIGH);
@@ -150,6 +151,11 @@ let car, controller, bits, elapsed, status, trail, routeIndexShown;
 let activeCourse = COURSES.section3;
 let activeSketch;
 let projectRun;
+// 전체 코스: 구간 2 정지 뒤 start를 보낼 시각(ms). null이면 보낼 예정 없음.
+let fullStartAt = null;
+// 전체 코스: 구간 2 진입 뒤 정지 구역 가운데에 이르면 stop을 보낸다(조작자가 구간 2 안에 든 것을 보고 보내는 시점).
+let fullStopPending = false;
+let fullStopSent = false;
 // 구간 3 배치: 막힌 길 두 개와 물체 네 개
 const s3Layout = { mode: 'random', blocked: randomBlocked(), objects: randomObjects() };
 let world = null;
@@ -228,7 +234,10 @@ function reset(pose = activeCourse.launch, nextStatus = 'ready') {
     sonar: world ? (echoPin) => sonarEchoMicros(car, world, echoPin) : null,
   });
   lcdVersionShown = -1;
-  if (world && ui['s3-autostart'].checked) controller.sendSerial('start\n');
+  fullStartAt = null;
+  fullStopPending = false;
+  fullStopSent = false;
+  if (world && !activeCourse.full && ui['s3-autostart'].checked) controller.sendSerial('start\n');
   bits = readSensors(car, activeCourse.segments, activeCourse.tapeWidth);
   trail = [{ x: car.x, y: car.y }];
   routeIndexShown = -1;
@@ -237,7 +246,7 @@ function reset(pose = activeCourse.launch, nextStatus = 'ready') {
   if (world) {
     addEvent('배치 · 막힌 길 ' + world.blocked.join('·') + ' · 물체 ' +
       world.objects.map(index => OBJECT_NAMES[index]).join(' '), bits);
-    if (ui['s3-autostart'].checked) addEvent('블루투스 입력 · start', bits);
+    if (ui['s3-autostart'].checked && !activeCourse.full) addEvent('블루투스 입력 · start', bits);
   }
   updateSection3Panel();
   logDirty = true;
@@ -246,7 +255,7 @@ function reset(pose = activeCourse.launch, nextStatus = 'ready') {
 }
 
 function advance() {
-  if (projectRun?.section2 === 'settled') {
+  if (projectRun?.section2 === 'settled' && !activeCourse.full) {
     reset(activeCourse.launch, status);
     addEvent('구간 2 정지 완료 · 출발점에서 재시작', bits);
     return false;
@@ -256,7 +265,7 @@ function advance() {
   const reading = readSensors(car, segments, tapeWidth);
   bits = reading;
   const previousX = car.x;
-  if (!projectRun?.section2) {
+  if (!projectRun?.section2 || activeCourse.full) {
     let adc = activeSketch.useReflectance ? readLineReflectance(car, segments, tapeWidth) : undefined;
     if (projectRun) {
       if (projectRun.enterCurtain(car, elapsed)) addEvent('암막 진입 · 조도 변화', bits);
@@ -270,8 +279,37 @@ function advance() {
   elapsed += POLL_MS;
 
   const projectEvent = projectRun?.afterMotion(car, previousX, controller.leftPWM === 0 && controller.rightPWM === 0, elapsed);
-  if (projectEvent === 'section2Entered') controller.stop();
-  if (projectEvent) addEvent(PROJECT_EVENTS[projectEvent], bits);
+  if (activeCourse.full) {
+    // 전체 코스: 구간 2에 들어서면 블루투스 stop, 완전히 멈추고 1초 뒤 start(자동 전송을 켠 경우)
+    if (projectEvent === 'section2Entered') {
+      addEvent(PROJECT_EVENTS.section2Entered.split(' · ')[0], bits);
+      fullStopPending = true;
+    } else if (projectEvent) addEvent(PROJECT_EVENTS[projectEvent], bits);
+    const zone = activeCourse.project.section2Entry;
+    if (fullStopPending && car.x <= (zone.minX + zone.maxX) / 2) {
+      fullStopPending = false;
+      fullStopSent = true;
+      addEvent('구간 2 가운데 · 블루투스 입력 · stop', bits);
+      controller.sendSerial('stop\n');
+    }
+    // stop 뒤 완전히 멈추면 1초 뒤 start(자동 전송을 켠 경우)
+    if (fullStopSent && fullStartAt === null && projectRun.section2 !== 'section3' &&
+        controller.leftPWM === 0 && controller.rightPWM === 0 && car.speed === 0 && car.angularVelocity === 0) {
+      fullStopSent = false;
+      addEvent(PROJECT_EVENTS.section2Settled, bits);
+      if (ui['s3-autostart'].checked) fullStartAt = elapsed + 1000;
+      else projectRun.section2 = 'settled';
+    }
+    if (fullStartAt !== null && elapsed >= fullStartAt) {
+      fullStartAt = null;
+      projectRun.section2 = 'section3';
+      addEvent('블루투스 입력 · start (구간 3 시작)', bits);
+      controller.sendSerial('start\n');
+    }
+  } else {
+    if (projectEvent === 'section2Entered') controller.stop();
+    if (projectEvent) addEvent(PROJECT_EVENTS[projectEvent], bits);
+  }
 
   const lastPoint = trail.at(-1);
   if (Math.hypot(lastPoint.x - car.x, lastPoint.y - car.y) >= 0.6) {
@@ -292,7 +330,7 @@ function advance() {
     addEvent(controller.phase, bits);
   }
   // Draw a stationary frame before returning the car to the start.
-  return projectEvent !== 'section2Settled';
+  return activeCourse.full || projectEvent !== 'section2Settled';
 }
 
 function animate(now) {
@@ -336,7 +374,8 @@ function redraw() {
 
   if (projectRun) {
     let label = '암막 설치됨';
-    if (projectRun.section2 === 'settled') label = '구간 2 · 정지 완료';
+    if (projectRun.section2 === 'section3') label = '구간 3 주행';
+    else if (projectRun.section2 === 'settled') label = activeCourse.full ? '구간 2 · 정지 완료 · start 대기' : '구간 2 · 정지 완료';
     else if (projectRun.section2 === 'stopping') label = '구간 2 · 감속 중';
     else if (projectRun.curtain === 'lifted') label = '암막 제거됨';
     else if (projectRun.restingSince !== null) label = '완전 정지 · 암막 제거 대기';
@@ -767,7 +806,7 @@ function updateCoursePicker(course) {
 
 function activateSketch(key, source, course = activeCourse) {
   if (new TextEncoder().encode(source).length > MAX_SKETCH_BYTES) {
-    throw new Error('스케치는 100 KB 이하로 입력해 주세요.');
+    throw new Error('스케치는 200 KB 이하로 입력해 주세요.');
   }
   const program = parseSketch(source);
   validateSketch(program);
@@ -783,9 +822,9 @@ function activateSketch(key, source, course = activeCourse) {
   ui['sketch-version'].value = key;
   const label = {
     custom: '입력 코드',
-    lfs: 'LFS 개선본',
-    lfsProject: 'LFS 개선본 · 프로젝트 구간 1',
+    lfs: 'LFS 통합본',
     s3mission: '구간 3 전체 주행',
+    projectFull: '프로젝트 전체',
   }[key] ?? key.toUpperCase() + ' 최신 수정본';
   ui['active-sketch-name'].textContent = label;
   ui['route-bar'].hidden = !projectLifecycle;
@@ -845,7 +884,7 @@ ui['sketch-file'].addEventListener('change', async () => {
   const file = ui['sketch-file'].files[0];
   if (!file) return;
   if (file.size > MAX_SKETCH_BYTES) {
-    setEditorError('스케치는 100 KB 이하로 입력해 주세요.');
+    setEditorError('스케치는 200 KB 이하로 입력해 주세요.');
     return;
   }
   try {
@@ -972,6 +1011,11 @@ ui['bt-form'].addEventListener('submit', (event) => {
   const command = ui['bt-input'].value.trim();
   if (!command || !controller) return;
   controller.sendSerial(command + '\n');
+  // 전체 코스에서 직접 보낸 stop/start도 구간 진행 표시에 반영한다.
+  if (activeCourse.full && projectRun) {
+    if (command === 'stop') { fullStopPending = false; fullStopSent = true; }
+    if (command === 'start' && projectRun.section2) { fullStartAt = null; projectRun.section2 = 'section3'; }
+  }
   addEvent('블루투스 입력 · ' + command, bits);
   ui['bt-input'].value = '';
   renderLog();

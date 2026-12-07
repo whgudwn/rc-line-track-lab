@@ -69,7 +69,7 @@
             <input id="bt-input" type="text" autocomplete="off" spellcheck="false" placeholder="stop · start · bfs 1 4 BDEH · status">
             <button type="submit" class="secondary">보내기</button>
           </form>
-          <label class="s3-autostart"><input id="s3-autostart" type="checkbox" checked><span>초기화할 때 start를 자동으로 보냄</span></label>
+          <label class="s3-autostart"><input id="s3-autostart" type="checkbox" checked><span>start 자동 전송 (구간 3: 초기화할 때 · 전체: 구간 2 정지 1초 뒤)</span></label>
         </div>
         <div class="route-bar" id="route-bar">
           <h3>교차로 진행 순서</h3>
@@ -88,6 +88,7 @@
                 <option value="section1">구간 1 연습 코스</option>
                 <option value="project1">프로젝트 구간 1 코스</option>
                 <option value="project3">프로젝트 구간 3 코스</option>
+                <option value="projectFull">프로젝트 전체 코스 (구간 1·2·3)</option>
               </select>
             </div>
             <div class="sketch-field">

@@ -73,4 +73,25 @@ export const COURSES = {
     start: PROJECT_3_START, launch: PROJECT_3_START, tapeWidth: TAPE_WIDTH,
     section3: { section2Entry: { minX: 216, minY: 55, maxX: 243, maxY: 75 } },
   },
+  projectFull: {
+    id: 'projectFull', label: '전체', title: '프로젝트 전체 코스 (구간 1·2·3)',
+    // 구간 3 지도에 구간 1 선이 이어진 프로젝트 지도 전체. 구간 1 출발점에서 시작해
+    // 구간 2(정지 구역)에서 블루투스 stop, 이어서 start를 받으면 구간 3 알고리즘으로 주행한다.
+    segments: [
+      [2.5, 65, 261, 65], [2.5, 135, 216, 135],
+      [38.5, 30, 38.5, 170], [108.5, 30, 108.5, 170], [178.5, 30, 178.5, 170],
+      ...PROJECT_SECTION1_SEGMENTS,
+    ],
+    junctions: [],
+    board: { minX: 0, minY: 0, maxX: 324, maxY: 234 },
+    view: { minX: -10, minY: -10, maxX: 335, maxY: 244 },
+    start: PROJECT_1_START, launch: PROJECT_1_START, tapeWidth: TAPE_WIDTH,
+    full: true,
+    project: {
+      curtain: { minX: 241, minY: 83, maxX: 281, maxY: 133 },
+      curtainStraight: { minX: 261 - TAPE_WIDTH / 2, minY: 65, maxX: 261 + TAPE_WIDTH / 2, maxY: 145.5 },
+      section2Entry: { minX: 216, minY: 55, maxX: 243, maxY: 75 },
+    },
+    section3: { section2Entry: { minX: 216, minY: 55, maxX: 243, maxY: 75 } },
+  },
 };

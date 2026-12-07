@@ -61,6 +61,9 @@ export class ProjectRun {
       return 'section2Settled';
     }
 
+    // 구간 2 판정이 끝난 뒤(전체 코스의 구간 3 주행 포함)에는 다시 판정하지 않는다.
+    if (this.section2) return curtainEvent;
+
     const entry = this.layout.section2Entry;
     if (car.x > entry.maxX) this.passedEntry = true;
     if (this.passedEntry && car.x < previousX && Math.cos(car.heading) < -0.8 &&
