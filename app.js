@@ -542,7 +542,7 @@ function drawSection3World() {
     section2Entry.maxY - section2Entry.minY, 1.5);
   ctx.fill();
   ctx.stroke();
-  roundBox(PARKING_LINE_X, 112, 216 + 6 - PARKING_LINE_X, 20, 1.5);
+  roundBox(PARKING_LINE_X, NODES.N_06[1] - 10, 216 + 6 - PARKING_LINE_X, 20, 1.5);
   ctx.fill();
   ctx.stroke();
   ctx.setLineDash([]);
@@ -551,7 +551,7 @@ function drawSection3World() {
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#a2520c';
   ctx.fillText('구간 2 · 출발', (section2Entry.minX + section2Entry.maxX) / 2, section2Entry.minY - 3.5);
-  ctx.fillText('Parking', (PARKING_LINE_X + 222) / 2, 135.5);
+  ctx.fillText('Parking', (PARKING_LINE_X + 222) / 2, NODES.N_06[1] + 13.5);
 
   // 도로 번호
   for (let road = 1; road <= 7; road++) {

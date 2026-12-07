@@ -1,10 +1,11 @@
 // 프로젝트 구간 3: 막힌 길(종이 벽)과 물체(콘) 배치, 초음파 거리, 충돌 판정.
 import { CAR } from './physics.js';
 
-// 교차로 좌표(cm). 프로젝트 지도 p.18: 세로선 간격 70 cm, 가로선 간격 57 cm.
+// 교차로 좌표(cm). 프로젝트 지도 p.18: 세로선 간격 70 cm. 위쪽 가로선은 위 가장자리에서 65 cm,
+// 아래쪽 가로선은 가운데 타일 위 경계(78 cm)에서 57 cm 아래(135 cm)이므로 가로선 간격도 70 cm다.
 export const NODES = {
   N_01: [178.5, 65], N_02: [108.5, 65], N_03: [38.5, 65],
-  N_04: [38.5, 122], N_05: [108.5, 122], N_06: [178.5, 122],
+  N_04: [38.5, 135], N_05: [108.5, 135], N_06: [178.5, 135],
 };
 // 도로 번호 1~7의 양 끝 교차로
 export const ROADS = [null, ['N_02', 'N_03'], ['N_01', 'N_02'], ['N_03', 'N_04'], ['N_02', 'N_05'],
@@ -24,7 +25,7 @@ const CONE_HALF = CONE_BASE_SIZE / 2;
 const BOARD = { minX: 0, minY: 0, maxX: 324, maxY: 234 };
 // 물체 위치 A~H: 가지 선 끝. 받침이 보드 밖으로 나가지 않도록 D·E는 가장자리에 붙여 둔다.
 const SITE_ENDS = [
-  [178.5, 30], [108.5, 30], [38.5, 30], [2.5, 65], [2.5, 122], [38.5, 170], [108.5, 170], [178.5, 170],
+  [178.5, 30], [108.5, 30], [38.5, 30], [2.5, 65], [2.5, 135], [38.5, 170], [108.5, 170], [178.5, 170],
 ];
 export const OBJECT_SITES = SITE_ENDS.map(([x, y]) => [
   Math.min(Math.max(x, BOARD.minX + CONE_HALF), BOARD.maxX - CONE_HALF),
@@ -217,7 +218,7 @@ export function collision(car, world) {
   return null;
 }
 
-// 주차 판정: 동쪽을 향하고 네 바퀴가 모두 N_06 세로선 동쪽, 주차 선(y = 122) 근처
+// 주차 판정: 동쪽을 향하고 네 바퀴가 모두 N_06 세로선 동쪽, 주차 선(y = 135) 근처
 export function parkedAllWheels(car) {
   const cos = Math.cos(car.heading);
   const sin = Math.sin(car.heading);
@@ -227,5 +228,5 @@ export function parkedAllWheels(car) {
       wheels.push([car.x + forward * cos - side * sin, car.y + forward * sin + side * cos]);
     }
   }
-  return wheels.every(([x, y]) => x > PARKING_LINE_X && Math.abs(y - 122) < 20);
+  return wheels.every(([x, y]) => x > PARKING_LINE_X && Math.abs(y - 135) < 20);
 }
