@@ -1,4 +1,5 @@
-const CENTER_TO_OUTER_SENSOR_DISTANCE = 5;
+// 실측: 중앙과 바깥 센서의 좌우 간격 약 4.6 cm(사진 측정). 중앙 센서 앞섬 0.7 cm를 더한 직선거리.
+const CENTER_TO_OUTER_SENSOR_DISTANCE = 4.65;
 const CENTER_SENSOR_LEAD = 0.7;
 
 export const CAR = Object.freeze({
@@ -174,7 +175,7 @@ export function readSensors(car, segments, tapeWidth = 3.2) {
 }
 
 // Approximate ADC response across a tape edge for sketches that use reflectance.
-export function readLineReflectance(car, segments, tapeWidth = 4.2) {
+export function readLineReflectance(car, segments, tapeWidth = 3.2) {
   const edge = tapeWidth / 2;
   return sensorPoints(car).map(({ x, y }) => {
     const distance = Math.sqrt(Math.min(...segments.map(([x0, y0, x1, y1]) =>
