@@ -5,12 +5,15 @@ const PIN_COUNT = 20;
 const BUILTIN_ARITY = new Map(Object.entries({
   pinMode: 2, analogRead: 1, digitalRead: 1, digitalWrite: 2, analogWrite: 2,
   delay: 1, delayMicroseconds: 1, millis: 0, micros: 0, SoftwareSerial: [2, 3],
+  LiquidCrystal_I2C: 3, pulseIn: [2, 3],
   String: [0, 2], F: 1, strlen: 1, strlen_P: 1, strcmp: 2, pgm_read_byte: 1,
   abs: 1, min: 2, max: 2, constrain: 3, map: 5, sq: 1,
   sqrt: 1, round: 1, floor: 1, ceil: 1,
 }));
 const METHODS = new Set(['begin', 'end', 'flush', 'listen', 'available',
-  'availableForWrite', 'read', 'peek', 'write', 'print', 'println', 'length', 'c_str']);
+  'availableForWrite', 'read', 'peek', 'write', 'print', 'println', 'length', 'c_str',
+  'init', 'backlight', 'noBacklight', 'clear', 'home', 'setCursor',
+  'setWireTimeout', 'clearWireTimeoutFlag', 'getWireTimeoutFlag', 'beginTransmission', 'endTransmission']);
 const BREAK = Symbol('break');
 const CONTINUE = Symbol('continue');
 const PWM_PINS = new Set([3, 5, 6, 9, 10, 11]);
@@ -58,6 +61,33 @@ class Pointer {
 }
 
 class SerialPort {}
+
+// 16×2 I2C LCD(LiquidCrystal_I2C). 화면 내용을 문자열 두 줄로 보관한다.
+export class LcdDevice {
+  constructor(columns = 16, rows = 2) {
+    this.columns = columns;
+    this.rows = rows;
+    this.lines = Array.from({ length: rows }, () => ' '.repeat(columns));
+    this.column = 0;
+    this.row = 0;
+    this.backlight = false;
+    this.version = 0;
+  }
+
+  put(text) {
+    for (const character of text) {
+      if (this.column < this.columns && this.row < this.rows) {
+        const line = this.lines[this.row];
+        this.lines[this.row] = line.slice(0, this.column) + character + line.slice(this.column + 1);
+      }
+      this.column++;
+    }
+    this.version++;
+  }
+}
+
+// I2C 버스(Wire). LCD가 연결되어 응답하는 것으로 본다.
+class WireBus {}
 
 function cell(type, value, constant = false) {
   return { type, value, constant };
@@ -141,7 +171,7 @@ export function validateSketch(program) {
 }
 
 export class SketchController {
-  constructor(program, onEvent = () => {}, { projectLifecycle = false } = {}) {
+  constructor(program, onEvent = () => {}, { projectLifecycle = false, sonar = null } = {}) {
     this.program = program;
     this.onEvent = onEvent;
     this.projectLifecycle = projectLifecycle;
@@ -167,11 +197,19 @@ export class SketchController {
     this.hasClockRead = false;
     this.hasSensorRead = false;
     this.generator = this.runProgram();
+    // 초음파: sonar(echoPin) → 반사 시간(µs), 반사가 없으면 0
+    this.sonar = sonar;
+    this.lastTrigger = -1;
+    this.pullups = new Set();
+    this.lcd = null;
+    // SoftwareSerial로 들어오는 블루투스 입력
+    this.serialInput = [];
 
     this.global.cells.set('Serial', cell('Serial', new SerialPort(), true));
+    this.global.cells.set('Wire', cell('Wire', new WireBus(), true));
     const constants = { HIGH: 1, LOW: 0, INPUT: 0, OUTPUT: 1, INPUT_PULLUP: 2, LED_BUILTIN: 13,
       DEC: 10, HEX: 16, OCT: 8, BIN: 2, PI: Math.PI, TWO_PI: 2 * Math.PI,
-      A0: 14, A1: 15, A2: 16, A3: 17, A4: 18, A5: 19 };
+      A0: 14, A1: 15, A2: 16, A3: 17, A4: 18, A5: 19, SDA: 18, SCL: 19 };
     for (const [name, value] of Object.entries(constants)) {
       this.global.cells.set(name, cell(Number.isInteger(value) ? 'int' : 'double', value, true));
     }
@@ -232,6 +270,11 @@ export class SketchController {
     }
   }
 
+  // 블루투스 모듈로 문자열을 보낸다(줄바꿈 포함).
+  sendSerial(text) {
+    for (const character of text) this.serialInput.push(character.charCodeAt(0) & 255);
+  }
+
   stop() {
     this.pwm[5] = this.pwm[6] = 0;
     this.outputs[5] = this.outputs[6] = 0;
@@ -274,6 +317,10 @@ export class SketchController {
     if (target === 'Serial' || target === 'SoftwareSerial') {
       if (value instanceof SerialPort) return value;
       fail(node, '시리얼 포트 초기화가 필요합니다.');
+    }
+    if (target === 'LiquidCrystal_I2C') {
+      if (value instanceof LcdDevice) return value;
+      fail(node, 'LCD 초기화가 필요합니다.');
     }
     if (target === 'void') return undefined;
     const numeric = value === undefined ? 0 : number(value, node);
@@ -579,7 +626,9 @@ export class SketchController {
     if (callee.kind === 'member') {
       const receiver = yield* this.evaluate(callee.object, scope);
       const values = yield* this.evaluateArgs(args, scope);
-      if (receiver instanceof SerialPort) return this.serial(callee.name, values, node);
+      if (receiver instanceof SerialPort) return this.serial(callee.name, values, node, receiver);
+      if (receiver instanceof LcdDevice) return this.lcdCall(receiver, callee.name, values, node);
+      if (receiver instanceof WireBus) return this.wireCall(callee.name, node);
       if (typeof receiver === 'string' && callee.name === 'length') return receiver.length;
       if (typeof receiver === 'string' && callee.name === 'c_str') return new Pointer(receiver);
     }
@@ -613,9 +662,20 @@ export class SketchController {
 
   *builtin(name, args, node) {
     switch (name) {
-      case 'pinMode':
-        this.pin(args[0], node);
+      case 'pinMode': {
+        const pin = this.pin(args[0], node);
+        if (number(args[1], node) === 2) this.pullups.add(pin);
+        else this.pullups.delete(pin);
         return;
+      }
+      case 'pulseIn': {
+        const pin = this.pin(args[0], node);
+        const timeout = args.length > 2 ? number(args[2], node) : 1000000;
+        const echo = this.sonar ? this.sonar(pin, this.lastTrigger) : 0;
+        const width = echo > 0 && echo <= timeout ? Math.round(echo) : 0;
+        yield (width || timeout) / 1000;
+        return width;
+      }
       case 'analogRead': {
         this.hasSensorRead = true;
         const pin = this.pin(args[0], node);
@@ -626,10 +686,12 @@ export class SketchController {
         this.hasSensorRead = true;
         const pin = this.pin(args[0], node);
         if (pin >= 14 && pin <= 16) return Number(Boolean(this.bits & (4 >> (pin - 14))));
+        if (this.pullups.has(pin)) return 1;
         return this.outputs[pin];
       }
       case 'digitalWrite': {
         const pin = this.pin(args[0], node);
+        if (truth(args[1])) this.lastTrigger = pin;
         this.outputs[pin] = truth(args[1]) ? 1 : 0;
         if (PWM_PINS.has(pin)) this.pwm[pin] = this.outputs[pin] * 255;
         return;
@@ -649,7 +711,15 @@ export class SketchController {
       case 'micros':
         this.hasClockRead = true;
         return Math.floor(this.time * (name === 'micros' ? 1000 : 1)) >>> 0;
-      case 'SoftwareSerial': return new SerialPort();
+      case 'SoftwareSerial': {
+        const port = new SerialPort();
+        port.software = true;
+        return port;
+      }
+      case 'LiquidCrystal_I2C': {
+        this.lcd = new LcdDevice(number(args[1], node), number(args[2], node));
+        return this.lcd;
+      }
       case 'String': return printable(args[0]);
       case 'F': return new Pointer(printable(args[0]));
       case 'strlen':
@@ -684,10 +754,53 @@ export class SketchController {
     return pin;
   }
 
-  serial(method, args, node) {
+  lcdCall(lcd, method, args, node) {
+    if (method === 'init' || method === 'begin' || method === 'clear') {
+      lcd.lines = lcd.lines.map(() => ' '.repeat(lcd.columns));
+      lcd.column = lcd.row = 0;
+      if (method === 'init') lcd.backlight = true;
+      lcd.version++;
+      return;
+    }
+    if (method === 'backlight' || method === 'noBacklight') {
+      lcd.backlight = method === 'backlight';
+      lcd.version++;
+      return;
+    }
+    if (method === 'home') {
+      lcd.column = lcd.row = 0;
+      return;
+    }
+    if (method === 'setCursor') {
+      lcd.column = number(args[0], node);
+      lcd.row = number(args[1], node);
+      return;
+    }
+    if (method === 'write' || method === 'print' || method === 'println') {
+      let text = printable(args[0]);
+      if (method === 'write' && (typeof args[0] === 'number' || typeof args[0] === 'boolean')) {
+        text = String.fromCharCode(Number(args[0]) & 255);
+      }
+      lcd.put(text);
+      return text.length;
+    }
+    fail(node, '지원되지 않는 LCD 기능: ' + method);
+  }
+
+  wireCall(method, node) {
+    if (method === 'endTransmission') return 0;
+    if (method === 'getWireTimeoutFlag') return false;
+    if (['begin', 'end', 'setWireTimeout', 'clearWireTimeoutFlag', 'beginTransmission'].includes(method)) return;
+    fail(node, '지원되지 않는 I2C 기능: ' + method);
+  }
+
+  serial(method, args, node, port) {
     if (method === 'begin' || method === 'end' || method === 'flush' || method === 'listen') return;
-    if (method === 'available' || method === 'availableForWrite') return 0;
-    if (method === 'read' || method === 'peek') return -1;
+    if (method === 'availableForWrite') return 0;
+    const input = port?.software ? this.serialInput : null;
+    if (method === 'available') return input ? input.length : 0;
+    if (method === 'read') return input?.length ? input.shift() : -1;
+    if (method === 'peek') return input?.length ? input[0] : -1;
     if (method !== 'write' && method !== 'print' && method !== 'println') fail(node, '지원되지 않는 시리얼 기능: ' + method);
     let output = printable(args[0]);
     if (method === 'write' && (typeof args[0] === 'number' || typeof args[0] === 'boolean')) {

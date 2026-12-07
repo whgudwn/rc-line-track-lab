@@ -158,3 +158,22 @@ dialog p { font-size: .86rem; color: var(--muted); line-height: 1.55; margin: 0 
 .sketch-support { font-size: .81rem; margin-top: 11px; color: #405966; }
 .sketch-support summary { cursor: pointer; font-weight: 700; }
 .sketch-support p { margin: 7px 0 0; }
+
+/* 프로젝트 구간 3: 배치, LCD, 블루투스 입력 */
+.s3-panel { border-top: 1px solid #dfe7e9; padding: 14px 18px 16px; display: grid; gap: 10px; }
+.s3-layout-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; }
+.s3-field { display: grid; gap: 4px; }
+.s3-field label, .s3-field-label, .bt-form label { font-size: 12px; font-weight: 600; color: #4b626b; }
+.s3-roads { display: flex; gap: 6px; }
+.s3-panel select, .bt-form input { font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid #c8d5d9; border-radius: 6px; background: #fff; color: #1f2d33; }
+.s3-panel select:disabled { background: #f1f4f5; color: #8a9ca2; }
+.s3-layout { margin: 0; font-size: 13px; color: #2e4952; }
+.s3-layout-error { margin: 0; font-size: 12.5px; color: #a3342b; }
+.s3-output { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.s3-lcd { display: grid; gap: 2px; padding: 8px 10px; border-radius: 6px; background: #20313a; border: 3px solid #0f1a20; font-family: Consolas, "Courier New", monospace; font-size: 15px; letter-spacing: 0.08em; color: #5d7480; min-width: 17.5ch; }
+.s3-lcd span { white-space: pre; min-height: 1.2em; }
+.s3-lcd.lit { background: #2c5fd6; color: #e8f0ff; }
+.s3-result { margin: 0; font-size: 13px; font-weight: 600; color: #1d5a55; }
+.bt-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.bt-form input { flex: 1 1 220px; min-width: 0; }
+.s3-autostart { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: #4b626b; }

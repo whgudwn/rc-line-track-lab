@@ -4,6 +4,11 @@ import { SKETCH_SOURCES } from './sketch-sources.js';
 import { CAR, createCar, readLineReflectance, readSensors, sensorPoints, stepCar } from './physics.js';
 import { COURSES } from './course.js';
 import { ProjectRun } from './project-run.js';
+import {
+  CUP_RADIUS, NODES, OBJECT_NAMES, OBJECT_SITES, PARKING_LINE_X, ROADS, VALID_PAIRS,
+  buildWorld, collision, expectedLcdLine, parkedAllWheels, randomBlocked, randomObjects,
+  sonarEchoMicros, validBlockedPair,
+} from './section3-world.js';
 
 const POLL_MS = 20;
 const DEG = 180 / Math.PI;
@@ -16,6 +21,7 @@ const COURSE_PRESETS = {
   ],
   section1: [['lfs', 'LFS 개선본 · 왼쪽 우선 라인 추종']],
   project1: [['lfsProject', 'LFS 개선본 · 낮은 바퀴 저항 대응']],
+  project3: [['s3mission', '구간 3 전체 주행 · rev6 기반']],
 };
 const PROJECT_EVENTS = {
   curtainLifted: '완전 정지 1초 확인 · 암막 제거',
@@ -67,6 +73,34 @@ const PHASE_LABELS = {
   TURN_EXIT_TIMEOUT: '회전 출구 탐색 시간 초과',
   TURN_RECONTACT_TIMEOUT: '회전 전 선 재감지 시간 초과',
   TURN_APPROACH_TIMEOUT: '회전 진입 시간 초과',
+  AT_NODE: '교차로 도착',
+  SCAN_OBJECT_F: '앞쪽 초음파 · 물체 위치 측정',
+  SCAN_OBJECT_R: '오른쪽 초음파 · 물체 위치 측정',
+  SCAN_ROAD_F: '앞쪽 초음파 · 도로 측정',
+  SCAN_ROAD_R: '오른쪽 초음파 · 도로 측정',
+  ROAD_BLOCKED: '막힌 길 확인',
+  ROAD_CLEAR: '열린 길 확인',
+  OBJECT_PRESENT: '물체 있음',
+  OBJECT_EMPTY: '물체 없음',
+  ROUTE_CONFIRMED: '막힌 길 두 개 확정 · 경로 결정',
+  ACTION_STRAIGHT: '교차로 직진',
+  ACTION_LEFT: '교차로 좌회전',
+  ACTION_RIGHT: '교차로 우회전',
+  ACTION_UTURN: '교차로 유턴',
+  STRAIGHT_STAGE_1: '직진 · 가로선 통과',
+  STRAIGHT_DONE: '직진 완료',
+  SCAN_BACK_START: '막다른 길 · 교차로까지 후진',
+  SCAN_BACK_END: '막다른 길 · 후진 완료',
+  SCAN_LEAVE_CROSS: '측정 후 가로선 통과',
+  PARKING_SEARCH_LEFT: '주차 · 왼쪽으로 선 찾기',
+  PARKING_SEARCH_RIGHT: '주차 · 오른쪽으로 선 찾기',
+  PARKING_SIDE: '주차 · 바깥 센서 쪽으로 보정',
+  PARKING_LINE_END: '주차 · 선 끝 확인',
+  PARKING_ALIGNED: '주차 · 정렬 완료',
+  PARKED: '주차 완료 · LCD 출력',
+  MISSION_FAULT: '구간 3 중단',
+  PAUSED: '블루투스 stop · 일시 정지',
+  RESUMED: '블루투스 start · 주행 재개',
 };
 const MAX_SKETCH_BYTES = 100_000;
 const EXAMPLE_SKETCH = `// LL·FF·RR: A0·A1·A2, 오른쪽 모터: 6/7/3, 왼쪽: 5/4/2
@@ -112,6 +146,10 @@ let car, controller, bits, elapsed, status, trail, routeIndexShown;
 let activeCourse = COURSES.section3;
 let activeSketch;
 let projectRun;
+// 구간 3 배치: 막힌 길 두 개와 물체 네 개
+const s3Layout = { mode: 'random', blocked: randomBlocked(), objects: randomObjects() };
+let world = null;
+let lcdVersionShown = -1;
 const sketchesByCourse = new Map();
 let lastCustomSource = EXAMPLE_SKETCH;
 let noticeShown = '';
@@ -180,14 +218,24 @@ function reset(pose = activeCourse.launch, nextStatus = 'ready') {
   elapsed = 0;
   car = createCar(pose);
   projectRun = activeCourse.project ? new ProjectRun(activeCourse.project) : null;
+  world = activeCourse.section3 ? buildWorld(s3Layout.blocked, s3Layout.objects) : null;
   controller = new SketchController(activeSketch.program, addEvent, {
     projectLifecycle: activeSketch.projectLifecycle,
+    sonar: world ? (echoPin) => sonarEchoMicros(car, world, echoPin) : null,
   });
+  lcdVersionShown = -1;
+  if (world && ui['s3-autostart'].checked) controller.sendSerial('start\n');
   bits = readSensors(car, activeCourse.segments, activeCourse.tapeWidth);
   trail = [{ x: car.x, y: car.y }];
   routeIndexShown = -1;
   setSketchNotice('');
   events.length = 0;
+  if (world) {
+    addEvent('배치 · 막힌 길 ' + world.blocked.join('·') + ' · 물체 ' +
+      world.objects.map(index => OBJECT_NAMES[index]).join(' '), bits);
+    if (ui['s3-autostart'].checked) addEvent('블루투스 입력 · start', bits);
+  }
+  updateSection3Panel();
   logDirty = true;
   renderLog();
   redraw();
@@ -227,7 +275,12 @@ function advance() {
     if (trail.length > 2200) trail.shift();
   }
 
-  if (controller.stopped) {
+  const hit = collision(car, world);
+  if (hit) {
+    status = 'stopped';
+    controller.phase = '충돌 · ' + hit;
+    addEvent(controller.phase, bits);
+  } else if (controller.stopped) {
     status = 'stopped';
   } else if (car.x < bounds.minX || car.x > bounds.maxX || car.y < bounds.minY || car.y > bounds.maxY) {
     status = 'stopped';
@@ -309,8 +362,35 @@ function redraw() {
     });
     routeIndexShown = controller.routeIndex;
   }
+  updateSection3Panel();
   renderLog();
   draw();
+}
+
+// 구간 3: 배치 설명, LCD 화면, 결과 판정
+function updateSection3Panel() {
+  if (!world) return;
+  ui['s3-layout'].textContent = '막힌 길 ' + world.blocked.join(', ') + ' · 물체 ' +
+    world.objects.map(index => OBJECT_NAMES[index]).join(' ');
+  const lcd = controller?.lcd;
+  const version = lcd ? lcd.version : -2;
+  if (version !== lcdVersionShown) {
+    lcdVersionShown = version;
+    ui['lcd-row0'].textContent = lcd ? lcd.lines[0] : '';
+    ui['lcd-row1'].textContent = lcd ? lcd.lines[1] : '';
+    ui['s3-lcd'].classList.toggle('lit', Boolean(lcd?.backlight));
+  }
+  const missionState = controller?.global.cells.get('mission_state')?.value;
+  let result = '';
+  if (missionState === 2 && lcd) {
+    const shown = lcd.lines[0].trim();
+    const expected = expectedLcdLine(world);
+    result = (shown === expected ? '탐색 결과 정답' : '탐색 결과 오답(정답 ' + expected + ')') +
+      ' · ' + (parkedAllWheels(car) ? '모든 바퀴가 주차선 통과' : '주차선을 넘지 못한 바퀴 있음');
+  } else if (missionState === 3) {
+    result = '주행 중단 · LCD의 사유를 확인하세요';
+  }
+  if (ui['s3-result'].textContent !== result) ui['s3-result'].textContent = result;
 }
 
 function updateParameter(element, output, key) {
@@ -371,6 +451,7 @@ function drawBoard() {
   ctx.lineCap = 'butt';
 
   if (projectRun) drawProjectMarkers();
+  if (world) drawSection3World();
 
   ctx.lineWidth = 0.4;
   ctx.textBaseline = 'top';
@@ -427,6 +508,89 @@ function drawProjectMarkers() {
   ctx.stroke();
   ctx.fillStyle = '#30455b';
   ctx.fillText(lifted ? '암막 제거' : '암막', curtain.maxX + 3, (curtain.minY + curtain.maxY) / 2);
+  ctx.restore();
+}
+
+function drawLabel(text, x, y, fill, stroke, color) {
+  ctx.font = '700 4.6px "Malgun Gothic", "Noto Sans KR", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.beginPath();
+  ctx.arc(x, y, 3.4, 0, 2 * Math.PI);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.lineWidth = 0.45;
+  ctx.strokeStyle = stroke;
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y + 0.2);
+}
+
+function drawSection3World() {
+  ctx.save();
+  // 구간 2(출발)와 Parking 영역
+  const { section2Entry } = activeCourse.section3;
+  ctx.fillStyle = '#e9852633';
+  ctx.strokeStyle = '#c96a12';
+  ctx.lineWidth = 0.5;
+  ctx.setLineDash([1.6, 1]);
+  roundBox(section2Entry.minX, section2Entry.minY, section2Entry.maxX - section2Entry.minX,
+    section2Entry.maxY - section2Entry.minY, 1.5);
+  ctx.fill();
+  ctx.stroke();
+  roundBox(PARKING_LINE_X, 112, 216 + 6 - PARKING_LINE_X, 20, 1.5);
+  ctx.fill();
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.font = '700 4.6px "Malgun Gothic", "Noto Sans KR", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#a2520c';
+  ctx.fillText('구간 2 · 출발', (section2Entry.minX + section2Entry.maxX) / 2, section2Entry.minY - 3.5);
+  ctx.fillText('Parking', (PARKING_LINE_X + 222) / 2, 135.5);
+
+  // 도로 번호
+  for (let road = 1; road <= 7; road++) {
+    const [a, b] = ROADS[road].map(name => NODES[name]);
+    const x = (a[0] + b[0]) / 2;
+    const y = (a[1] + b[1]) / 2;
+    // 막힌 길의 벽(도로 양쪽 12 cm)과 겹치지 않도록 도로 옆에 둔다.
+    const offsetX = a[1] === b[1] ? 0 : 16.5;
+    const offsetY = a[1] === b[1] ? -16.5 : 0;
+    drawLabel(String(road), x + offsetX, y + offsetY, '#ffffff', '#7b8d95', '#37555f');
+  }
+  // 막힌 길: 종이 벽
+  for (const { segment: [x0, y0, x1, y1] } of world.walls) {
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = '#b4372d';
+    pathLine(x0, y0, x1, y1);
+    ctx.lineCap = 'butt';
+  }
+  // 물체 위치 A~H와 물체(컵)
+  OBJECT_SITES.forEach(([x, y], index) => {
+    const present = world.objects.includes(index);
+    if (present) {
+      ctx.beginPath();
+      ctx.arc(x, y, CUP_RADIUS, 0, 2 * Math.PI);
+      ctx.fillStyle = '#f0a43a';
+      ctx.fill();
+      ctx.lineWidth = 0.6;
+      ctx.strokeStyle = '#9b5a06';
+      ctx.stroke();
+    }
+    const labelX = x + (x < 10 ? -7.5 : 0);
+    const labelY = y + (y < 40 ? -7.5 : y > 160 ? 7.5 : 0) + (x < 10 ? 0 : 0);
+    drawLabel(OBJECT_NAMES[index], labelX, labelY, present ? '#fff4e0' : '#f8fafb',
+      present ? '#c97a14' : '#b8c6cb', present ? '#8a4a00' : '#7a8f96');
+  });
+  // 교차로 이름
+  ctx.font = '600 3.8px "Malgun Gothic", "Noto Sans KR", sans-serif';
+  ctx.fillStyle = '#56707b';
+  ctx.textAlign = 'left';
+  for (const [name, [x, y]] of Object.entries(NODES)) ctx.fillText(name, x + 2.8, y + 4.6);
+  ctx.textAlign = 'start';
+  ctx.textBaseline = 'alphabetic';
   ctx.restore();
 }
 
@@ -569,12 +733,14 @@ function updateCoursePicker(course) {
   ui['course-select'].value = course.id;
   ui['active-section'].textContent = course.label;
   ui['course-title'].textContent = course.title ?? course.label + ' 연습 코스';
-  ui['course-subtitle'].textContent = course.project ? '프로젝트 지도 · 검은 띠 3.2 cm' : '프로젝트 데모 지도 · 검은 띠 3.2 cm';
+  ui['course-subtitle'].textContent = course.project || course.section3 ? '프로젝트 지도 · 검은 띠 3.2 cm' : '프로젝트 데모 지도 · 검은 띠 3.2 cm';
   const section3 = course.id === 'section3';
   ui['section1-model'].hidden = course.id !== 'section1';
   ui['project1-model'].hidden = !course.project;
   ui['project-state'].hidden = !course.project;
   ui['section3-map-notes'].hidden = !section3;
+  ui['project3-model'].hidden = !course.section3;
+  ui['s3-panel'].hidden = !course.section3;
   ui['section3-code-notes'].hidden = !section3;
 
   const options = [...COURSE_PRESETS[course.id], ['custom', '직접 입력']].map(([key, label]) => {
@@ -606,6 +772,7 @@ function activateSketch(key, source, course = activeCourse) {
     custom: '입력 코드',
     lfs: 'LFS 개선본',
     lfsProject: 'LFS 개선본 · 프로젝트 구간 1',
+    s3mission: '구간 3 전체 주행',
   }[key] ?? key.toUpperCase() + ' 최신 수정본';
   ui['active-sketch-name'].textContent = label;
   ui['route-bar'].hidden = !projectLifecycle;
@@ -722,6 +889,85 @@ ui['clear-log'].addEventListener('click', () => {
   logDirty = true;
   renderLog();
 });
+// 구간 3 배치 조작
+function fillRoadSelects() {
+  for (const id of ['s3-road-a', 's3-road-b']) {
+    const options = [1, 2, 3, 4, 5, 6, 7].map((road) => {
+      const option = document.createElement('option');
+      option.value = String(road);
+      option.textContent = '도로 ' + road;
+      return option;
+    });
+    ui[id].replaceChildren(...options);
+  }
+  ui['s3-road-a'].value = String(s3Layout.blocked[0]);
+  ui['s3-road-b'].value = String(s3Layout.blocked[1]);
+}
+
+function syncLayoutControls() {
+  const manual = s3Layout.mode === 'manual';
+  ui['s3-mode'].value = s3Layout.mode;
+  ui['s3-road-a'].disabled = !manual;
+  ui['s3-road-b'].disabled = !manual;
+  ui['s3-road-a'].value = String(s3Layout.blocked[0]);
+  ui['s3-road-b'].value = String(s3Layout.blocked[1]);
+  ui['s3-shuffle'].textContent = manual ? '물체 다시 배치' : '막힌 길·물체 다시 배치';
+}
+
+function setLayoutError(message = '') {
+  ui['s3-layout-error'].textContent = message;
+  ui['s3-layout-error'].hidden = !message;
+}
+
+function applyLayout() {
+  setPlacing(false);
+  syncLayoutControls();
+  reset();
+}
+
+ui['s3-mode'].addEventListener('change', () => {
+  s3Layout.mode = ui['s3-mode'].value;
+  setLayoutError();
+  if (s3Layout.mode === 'random') s3Layout.blocked = randomBlocked();
+  applyLayout();
+});
+for (const id of ['s3-road-a', 's3-road-b']) {
+  ui[id].addEventListener('change', () => {
+    const a = Number(ui['s3-road-a'].value);
+    const b = Number(ui['s3-road-b'].value);
+    if (!validBlockedPair(a, b)) {
+      setLayoutError(a === b
+        ? '서로 다른 도로 두 개를 고르세요.'
+        : '도로 ' + Math.min(a, b) + '·' + Math.max(a, b) + '를 막으면 모든 물체를 방문할 수 없어 출제되지 않는 조합입니다.');
+      ui['s3-road-a'].value = String(s3Layout.blocked[0]);
+      ui['s3-road-b'].value = String(s3Layout.blocked[1]);
+      return;
+    }
+    setLayoutError();
+    s3Layout.blocked = [Math.min(a, b), Math.max(a, b)];
+    applyLayout();
+  });
+}
+ui['s3-shuffle'].addEventListener('click', () => {
+  setLayoutError();
+  if (s3Layout.mode === 'random') s3Layout.blocked = randomBlocked();
+  s3Layout.objects = randomObjects();
+  applyLayout();
+});
+ui['bt-form'].addEventListener('submit', (event) => {
+  event.preventDefault();
+  const command = ui['bt-input'].value.trim();
+  if (!command || !controller) return;
+  controller.sendSerial(command + '\n');
+  addEvent('블루투스 입력 · ' + command, bits);
+  ui['bt-input'].value = '';
+  renderLog();
+});
+ui['s3-valid-pairs'].textContent = '출제 가능한 막힌 길 조합 ' + VALID_PAIRS.length + '가지: ' +
+  VALID_PAIRS.map(([a, b]) => a + '·' + b).join(', ');
+fillRoadSelects();
+syncLayoutControls();
+
 ui['show-trail'].addEventListener('change', draw);
 ui['show-sensors'].addEventListener('change', draw);
 ui.place.addEventListener('click', () => setPlacing(!placing));

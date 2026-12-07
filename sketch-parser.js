@@ -4,10 +4,11 @@ const MAX_TOKENS = 42_000;
 const LIBRARIES = new Set([
   'Arduino.h', 'SoftwareSerial.h', 'avr/pgmspace.h', 'stdint.h', 'stddef.h',
   'math.h', 'string.h', 'stdlib.h', 'limits.h', 'stdbool.h', 'WString.h',
+  'Wire.h', 'LiquidCrystal_I2C.h',
 ]);
 const QUALIFIERS = new Set(['const', 'volatile', 'static', 'inline', 'constexpr', 'register']);
 const SIMPLE_TYPES = [
-  'void', 'bool', 'float', 'double', 'byte', 'size_t', 'String', 'SoftwareSerial',
+  'void', 'bool', 'float', 'double', 'byte', 'size_t', 'String', 'SoftwareSerial', 'LiquidCrystal_I2C',
   'uint8_t', 'int8_t', 'uint16_t', 'int16_t', 'uint32_t', 'int32_t',
   'uint64_t', 'int64_t', '__FlashStringHelper', 'word',
 ];
@@ -134,7 +135,8 @@ function scan(source, initialLine = 1) {
 
 function tokenize(source) {
   const raw = scan(source);
-  const macros = new Map();
+  // PROGMEM은 AVR에서 배열을 플래시에 두는 표시일 뿐이므로 시뮬레이터에서는 지운다.
+  const macros = new Map([['PROGMEM', []]]);
   const output = [];
   const now = new Date().toISOString();
   const predefined = { __DATE__: now.slice(0, 10), __TIME__: now.slice(11, 19) };
@@ -372,7 +374,7 @@ class Parser {
       else if (this.at('{')) item.init = this.initializer();
       else if (this.eat('(')) {
         const args = this.argumentList();
-        if (item.type === 'SoftwareSerial' || item.type === 'String') {
+        if (item.type === 'SoftwareSerial' || item.type === 'String' || item.type === 'LiquidCrystal_I2C') {
           item.init = { kind: 'call', callee: { kind: 'id', name: item.type, line: item.line }, args, line: item.line };
         } else if (args.length === 1) item.init = args[0];
         else this.fail(item.type + ' 생성자 구문을 지원하지 않습니다.');

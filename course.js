@@ -15,6 +15,14 @@ export const VIEW = { minX: -73, minY: -51, maxX: 115, maxY: 135 };
 const SECTION_1_START = { x: 30, y: 20, heading: Math.PI / 2 };
 const PROJECT_1_START = { x: 205, y: 65, heading: 0 };
 
+const PROJECT_3_START = { x: 236, y: 65, heading: Math.PI };
+// 프로젝트 지도 p.18 전체 보드(cm). 구간 3 선과 함께 구간 1 선도 그린다.
+const PROJECT_SECTION1_SEGMENTS = [
+  [261, 30, 261, 211.5], [261, 145.5, 306, 145.5],
+  [306, 145.5, 306, 211.5], [216, 211.5, 306, 211.5],
+  [216, 171, 216, 211.5], [216, 171, 261, 171],
+];
+
 export const COURSES = {
   section3: {
     id: 'section3', label: '구간 3', segments: SEGMENTS, junctions: JUNCTIONS,
@@ -49,5 +57,19 @@ export const COURSES = {
       curtainStraight: { minX: 261 - TAPE_WIDTH / 2, minY: 65, maxX: 261 + TAPE_WIDTH / 2, maxY: 145.5 },
       section2Entry: { minX: 216, minY: 55, maxX: 243, maxY: 75 },
     },
+  },
+  project3: {
+    id: 'project3', label: '구간 3', title: '프로젝트 구간 3 코스',
+    // 프로젝트 지도 p.18: 세로선 x = 38.5·108.5·178.5, 가로선 y = 65·122, 가지 선 끝에 물체 위치 A~H.
+    segments: [
+      [2.5, 65, 261, 65], [2.5, 122, 216, 122],
+      [38.5, 30, 38.5, 170], [108.5, 30, 108.5, 170], [178.5, 30, 178.5, 170],
+      ...PROJECT_SECTION1_SEGMENTS,
+    ],
+    junctions: [],
+    board: { minX: 0, minY: 0, maxX: 324, maxY: 234 },
+    view: { minX: -10, minY: 8, maxX: 272, maxY: 192 },
+    start: PROJECT_3_START, launch: PROJECT_3_START, tapeWidth: TAPE_WIDTH,
+    section3: { section2Entry: { minX: 216, minY: 55, maxX: 243, maxY: 75 } },
   },
 };
