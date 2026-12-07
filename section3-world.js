@@ -25,7 +25,13 @@ const SONARS = {
   12: { forward: 12, side: 0, angle: 0 },            // 1번 앞쪽 (Trig 11, Echo 12)
   8: { forward: 9, side: 9.5, angle: Math.PI / 2 },  // 2번 오른쪽 (Trig 9, Echo 8)
 };
-const BEAM_HALF_ANGLE = 12 * Math.PI / 180;
+// 빔 폭: 실측에서 근거리 물체는 센서가 30°까지 틀어져도 감지됐고, 틀어질수록 거리가 크게 측정됐다.
+// 50 cm 이내는 ±30°, 그보다 멀면 150 cm에서 ±15°가 되도록 좁힌다(먼 거리 폭은 실측 전 가정).
+const NEAR_HALF_ANGLE = 30 * Math.PI / 180;
+const FAR_HALF_ANGLE = 15 * Math.PI / 180;
+const NEAR_RANGE_CM = 50;
+const FAR_RANGE_CM = 150;
+const RAY_STEP = 2 * Math.PI / 180;
 const MAX_RANGE_CM = 400;
 
 // 막힌 길 두 개로 모든 교차로가 이어지는지(물체를 모두 방문할 수 있는지) 확인한다.
@@ -101,7 +107,15 @@ function rayCircle(px, py, dx, dy, cx, cy, radius) {
   return t > 0 ? t : Infinity;
 }
 
-// Echo 핀의 센서에서 가장 가까운 벽·컵까지의 거리(cm). 빔 폭 ±12° 안을 9개 광선으로 훑는다.
+function halfAngleAt(distance) {
+  if (distance <= NEAR_RANGE_CM) return NEAR_HALF_ANGLE;
+  if (distance >= FAR_RANGE_CM) return FAR_HALF_ANGLE;
+  const t = (distance - NEAR_RANGE_CM) / (FAR_RANGE_CM - NEAR_RANGE_CM);
+  return NEAR_HALF_ANGLE + (FAR_HALF_ANGLE - NEAR_HALF_ANGLE) * t;
+}
+
+// Echo 핀의 센서가 측정할 거리(cm). 빔 안의 각 방향으로 가장 가까운 벽·컵을 찾고,
+// 센서 축에서 θ만큼 벗어난 반사는 거리 / cos θ로 크게 측정되는 것으로 본다. 그중 가장 짧은 값.
 export function sonarDistance(car, world, echoPin) {
   const sonar = SONARS[echoPin];
   if (!sonar || !world) return Infinity;
@@ -110,12 +124,17 @@ export function sonarDistance(car, world, echoPin) {
   const px = car.x + sonar.forward * cos - sonar.side * sin;
   const py = car.y + sonar.forward * sin + sonar.side * cos;
   let best = Infinity;
-  for (let k = -4; k <= 4; k++) {
-    const angle = car.heading + sonar.angle + BEAM_HALF_ANGLE * k / 4;
+  const steps = Math.round(NEAR_HALF_ANGLE / RAY_STEP);
+  for (let k = -steps; k <= steps; k++) {
+    const offset = k * RAY_STEP;
+    const angle = car.heading + sonar.angle + offset;
     const dx = Math.cos(angle);
     const dy = Math.sin(angle);
-    for (const { segment } of world.walls) best = Math.min(best, raySegment(px, py, dx, dy, ...segment));
-    for (const { center } of world.cups) best = Math.min(best, rayCircle(px, py, dx, dy, center[0], center[1], CUP_RADIUS));
+    let hit = Infinity;
+    for (const { segment } of world.walls) hit = Math.min(hit, raySegment(px, py, dx, dy, ...segment));
+    for (const { center } of world.cups) hit = Math.min(hit, rayCircle(px, py, dx, dy, center[0], center[1], CUP_RADIUS));
+    if (hit === Infinity || Math.abs(offset) > halfAngleAt(hit) + 1e-9) continue;
+    best = Math.min(best, hit / Math.cos(offset));
   }
   return best;
 }
