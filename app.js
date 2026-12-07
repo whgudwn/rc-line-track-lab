@@ -262,7 +262,7 @@ function advance() {
       if (projectRun.enterCurtain(car, elapsed)) addEvent('암막 진입 · 조도 변화', bits);
       // Sparse ADC leaves the original binary line readings in A0–A2 intact.
       adc ??= [];
-      adc[5] = projectRun.lightAdc;
+      adc[3] = projectRun.lightAdc;   // 조도 센서: A3
     }
     controller.update(reading, adc);
   }
