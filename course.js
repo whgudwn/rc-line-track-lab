@@ -1,4 +1,4 @@
-export const TAPE_WIDTH = 4.2;
+export const TAPE_WIDTH = 3.2;
 export const SEGMENTS = [
   [-35, 0, 100, 0], [-35, 70, 100, 70],
   [0, -35, 0, 105], [70, -35, 70, 105],
