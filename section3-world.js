@@ -1,4 +1,4 @@
-// 프로젝트 구간 3: 막힌 길(종이 벽)과 물체(컵) 배치, 초음파 거리, 충돌 판정.
+// 프로젝트 구간 3: 막힌 길(종이 벽)과 물체(콘) 배치, 초음파 거리, 충돌 판정.
 import { CAR } from './physics.js';
 
 // 교차로 좌표(cm). 프로젝트 지도 p.18: 세로선 간격 70 cm, 가로선 간격 57 cm.
@@ -9,12 +9,28 @@ export const NODES = {
 // 도로 번호 1~7의 양 끝 교차로
 export const ROADS = [null, ['N_02', 'N_03'], ['N_01', 'N_02'], ['N_03', 'N_04'], ['N_02', 'N_05'],
   ['N_01', 'N_06'], ['N_04', 'N_05'], ['N_05', 'N_06']];
-// 물체 위치 A~H: 가지 선 끝(컵 중심)
-export const OBJECT_SITES = [
+// 물체(장애물): 높이 24 cm 원뿔형 콘, 정사각형 받침 한 변 13.5 cm.
+// 원뿔 지름은 사진 비율로 바닥 약 11.5 cm, 꼭대기 약 3.2 cm로 보았다.
+export const CONE_BASE_SIZE = 13.5;
+export const CONE_HEIGHT = 24;
+export const CONE_BOTTOM_DIAMETER = 11.5;
+export const CONE_TOP_DIAMETER = 3.2;
+// 초음파 센서 높이(바닥에서 cm, 가정). 이 높이의 원뿔 단면에서 초음파가 반사된다.
+export const SONAR_HEIGHT_CM = 7;
+export const CONE_ECHO_RADIUS = (CONE_BOTTOM_DIAMETER +
+  (CONE_TOP_DIAMETER - CONE_BOTTOM_DIAMETER) * SONAR_HEIGHT_CM / CONE_HEIGHT) / 2;
+const CONE_HALF = CONE_BASE_SIZE / 2;
+// 보드 크기(cm). 콘 받침은 보드 안에 놓는다.
+const BOARD = { minX: 0, minY: 0, maxX: 324, maxY: 234 };
+// 물체 위치 A~H: 가지 선 끝. 받침이 보드 밖으로 나가지 않도록 D·E는 가장자리에 붙여 둔다.
+const SITE_ENDS = [
   [178.5, 30], [108.5, 30], [38.5, 30], [2.5, 65], [2.5, 122], [38.5, 170], [108.5, 170], [178.5, 170],
 ];
+export const OBJECT_SITES = SITE_ENDS.map(([x, y]) => [
+  Math.min(Math.max(x, BOARD.minX + CONE_HALF), BOARD.maxX - CONE_HALF),
+  Math.min(Math.max(y, BOARD.minY + CONE_HALF), BOARD.maxY - CONE_HALF),
+]);
 export const OBJECT_NAMES = 'ABCDEFGH';
-export const CUP_RADIUS = 4;
 // 종이 벽: 도로 가운데에서 도로를 가로지르는 폭 24 cm
 const WALL_HALF = 12;
 // N_06 세로선의 동쪽 가장자리. 모든 바퀴가 이 선을 넘으면 주차로 본다.
@@ -114,7 +130,7 @@ function halfAngleAt(distance) {
   return NEAR_HALF_ANGLE + (FAR_HALF_ANGLE - NEAR_HALF_ANGLE) * t;
 }
 
-// Echo 핀의 센서가 측정할 거리(cm). 빔 안의 각 방향으로 가장 가까운 벽·컵을 찾고,
+// Echo 핀의 센서가 측정할 거리(cm). 빔 안의 각 방향으로 가장 가까운 벽·콘을 찾고,
 // 센서 축에서 θ만큼 벗어난 반사는 거리 / cos θ로 크게 측정되는 것으로 본다. 그중 가장 짧은 값.
 export function sonarDistance(car, world, echoPin) {
   const sonar = SONARS[echoPin];
@@ -132,7 +148,7 @@ export function sonarDistance(car, world, echoPin) {
     const dy = Math.sin(angle);
     let hit = Infinity;
     for (const { segment } of world.walls) hit = Math.min(hit, raySegment(px, py, dx, dy, ...segment));
-    for (const { center } of world.cups) hit = Math.min(hit, rayCircle(px, py, dx, dy, center[0], center[1], CUP_RADIUS));
+    for (const { center } of world.cups) hit = Math.min(hit, rayCircle(px, py, dx, dy, center[0], center[1], CONE_ECHO_RADIUS));
     if (hit === Infinity || Math.abs(offset) > halfAngleAt(hit) + 1e-9) continue;
     best = Math.min(best, hit / Math.cos(offset));
   }
@@ -173,7 +189,12 @@ function insidePolygon([x, y], polygon) {
   return inside;
 }
 
-// 차체(27 × 17 cm 직사각형)가 벽이나 컵에 닿았는지. 닿은 대상 설명 또는 null.
+function coneBaseCorners([cx, cy]) {
+  return [[cx - CONE_HALF, cy - CONE_HALF], [cx + CONE_HALF, cy - CONE_HALF],
+    [cx + CONE_HALF, cy + CONE_HALF], [cx - CONE_HALF, cy + CONE_HALF]];
+}
+
+// 차체(27 × 17 cm 직사각형)가 벽이나 콘 받침(13.5 cm 정사각형)에 닿았는지. 닿은 대상 설명 또는 null.
 export function collision(car, world) {
   if (!world) return null;
   const polygon = bodyCorners(car);
@@ -185,16 +206,13 @@ export function collision(car, world) {
       if (segmentsCross(polygon[i], polygon[(i + 1) % 4], a, b)) return '막힌 길 ' + road + '의 벽';
     }
   }
-  for (const { index, center: [cx, cy] } of world.cups) {
-    if (insidePolygon([cx, cy], polygon)) return '물체 ' + OBJECT_NAMES[index];
-    for (let i = 0; i < 4; i++) {
-      const [x0, y0] = polygon[i];
-      const [x1, y1] = polygon[(i + 1) % 4];
-      const dx = x1 - x0;
-      const dy = y1 - y0;
-      const t = Math.max(0, Math.min(1, ((cx - x0) * dx + (cy - y0) * dy) / (dx * dx + dy * dy)));
-      if (Math.hypot(x0 + t * dx - cx, y0 + t * dy - cy) < CUP_RADIUS) return '물체 ' + OBJECT_NAMES[index];
-    }
+  for (const { index, center } of world.cups) {
+    const base = coneBaseCorners(center);
+    const touches = base.some(point => insidePolygon(point, polygon)) ||
+      polygon.some(point => insidePolygon(point, base)) ||
+      polygon.some((p, i) => base.some((q, j) =>
+        segmentsCross(p, polygon[(i + 1) % 4], q, base[(j + 1) % 4])));
+    if (touches) return '물체 ' + OBJECT_NAMES[index];
   }
   return null;
 }

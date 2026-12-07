@@ -5,7 +5,7 @@ import { CAR, createCar, readLineReflectance, readSensors, sensorPoints, stepCar
 import { COURSES } from './course.js';
 import { ProjectRun } from './project-run.js';
 import {
-  CUP_RADIUS, NODES, OBJECT_NAMES, OBJECT_SITES, PARKING_LINE_X, ROADS, VALID_PAIRS,
+  CONE_BASE_SIZE, CONE_BOTTOM_DIAMETER, NODES, OBJECT_NAMES, OBJECT_SITES, PARKING_LINE_X, ROADS, VALID_PAIRS,
   buildWorld, collision, expectedLcdLine, parkedAllWheels, randomBlocked, randomObjects,
   sonarEchoMicros, validBlockedPair,
 } from './section3-world.js';
@@ -571,22 +571,28 @@ function drawSection3World() {
     pathLine(x0, y0, x1, y1);
     ctx.lineCap = 'butt';
   }
-  // 물체 위치 A~H와 물체(컵)
+  // 물체 위치 A~H와 물체(콘: 정사각형 받침 + 원뿔)
+  const half = CONE_BASE_SIZE / 2;
   OBJECT_SITES.forEach(([x, y], index) => {
     const present = world.objects.includes(index);
     if (present) {
-      ctx.beginPath();
-      ctx.arc(x, y, CUP_RADIUS, 0, 2 * Math.PI);
-      ctx.fillStyle = '#f0a43a';
+      roundBox(x - half, y - half, CONE_BASE_SIZE, CONE_BASE_SIZE, 1.2);
+      ctx.fillStyle = '#9fe3a8';
       ctx.fill();
-      ctx.lineWidth = 0.6;
-      ctx.strokeStyle = '#9b5a06';
+      ctx.lineWidth = 0.5;
+      ctx.strokeStyle = '#2f9b45';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x, y, CONE_BOTTOM_DIAMETER / 2, 0, 2 * Math.PI);
+      ctx.fillStyle = '#4cc764';
+      ctx.fill();
       ctx.stroke();
     }
-    const labelX = x + (x < 10 ? -7.5 : 0);
-    const labelY = y + (y < 40 ? -7.5 : y > 160 ? 7.5 : 0) + (x < 10 ? 0 : 0);
-    drawLabel(OBJECT_NAMES[index], labelX, labelY, present ? '#fff4e0' : '#f8fafb',
-      present ? '#c97a14' : '#b8c6cb', present ? '#8a4a00' : '#7a8f96');
+    // 위치 표시는 콘 바깥쪽(보드 가장자리 쪽이 아니면 가지 선 끝 너머)에 둔다.
+    const labelX = x < 20 ? x + half + 4 : x + half + 4;
+    const labelY = y < 40 ? y - half + 1 : y > 160 ? y + half - 1 : y - half - 2;
+    drawLabel(OBJECT_NAMES[index], labelX, labelY, present ? '#eafbea' : '#f8fafb',
+      present ? '#2f9b45' : '#b8c6cb', present ? '#1d6b2d' : '#7a8f96');
   });
   // 교차로 이름
   ctx.font = '600 3.8px "Malgun Gothic", "Noto Sans KR", sans-serif';
