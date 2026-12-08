@@ -238,8 +238,7 @@ function reset(pose = activeCourse.launch, nextStatus = 'ready') {
   fullStartAt = null;
   fullStopPending = false;
   fullStopSent = false;
-  const practiceSketch = activeSketch.key === 's3practice';
-  if ((world && !activeCourse.full && ui['s3-autostart'].checked) || practiceSketch) controller.sendSerial('start\n');
+  if (world && !activeCourse.full && ui['s3-autostart'].checked) controller.sendSerial('start\n');
   bits = readSensors(car, activeCourse.segments, activeCourse.tapeWidth);
   trail = [{ x: car.x, y: car.y }];
   routeIndexShown = -1;
@@ -250,7 +249,6 @@ function reset(pose = activeCourse.launch, nextStatus = 'ready') {
       world.objects.map(index => OBJECT_NAMES[index]).join(' '), bits);
     if (ui['s3-autostart'].checked && !activeCourse.full) addEvent('블루투스 입력 · start', bits);
   }
-  if (practiceSketch) addEvent('블루투스 입력 · start', bits);
   updateSection3Panel();
   logDirty = true;
   renderLog();
