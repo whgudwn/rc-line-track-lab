@@ -15,6 +15,7 @@ const DEG = 180 / Math.PI;
 const ROUTE = ['유턴', '우회전', '우회전', '유턴', '좌회전', '좌회전'];
 const COURSE_PRESETS = {
   section3: [
+    ['s3practice', '구간 3 코드 연습 시험판 · 2바퀴 후 주차'],
     ['r10', 'R10 최신 수정본 · 교차로 정렬'],
     ['r11', 'R11 최신 수정본 · 반복 정렬 생략'],
     ['r12', 'R12 최신 수정본 · Threshold 센서 순서'],
@@ -237,7 +238,8 @@ function reset(pose = activeCourse.launch, nextStatus = 'ready') {
   fullStartAt = null;
   fullStopPending = false;
   fullStopSent = false;
-  if (world && !activeCourse.full && ui['s3-autostart'].checked) controller.sendSerial('start\n');
+  const practiceSketch = activeSketch.key === 's3practice';
+  if ((world && !activeCourse.full && ui['s3-autostart'].checked) || practiceSketch) controller.sendSerial('start\n');
   bits = readSensors(car, activeCourse.segments, activeCourse.tapeWidth);
   trail = [{ x: car.x, y: car.y }];
   routeIndexShown = -1;
@@ -248,6 +250,7 @@ function reset(pose = activeCourse.launch, nextStatus = 'ready') {
       world.objects.map(index => OBJECT_NAMES[index]).join(' '), bits);
     if (ui['s3-autostart'].checked && !activeCourse.full) addEvent('블루투스 입력 · start', bits);
   }
+  if (practiceSketch) addEvent('블루투스 입력 · start', bits);
   updateSection3Panel();
   logDirty = true;
   renderLog();
@@ -413,9 +416,12 @@ function redraw() {
 
 // 구간 3: 배치 설명, LCD 화면, 결과 판정
 function updateSection3Panel() {
-  if (!world) return;
-  ui['s3-layout'].textContent = '막힌 길 ' + world.blocked.join(', ') + ' · 물체 ' +
-    world.objects.map(index => OBJECT_NAMES[index]).join(' ');
+  const practice = !world && activeSketch?.key === 's3practice';
+  if (!world && !practice) return;
+  if (world) {
+    ui['s3-layout'].textContent = '막힌 길 ' + world.blocked.join(', ') + ' · 물체 ' +
+      world.objects.map(index => OBJECT_NAMES[index]).join(' ');
+  }
   const lcd = controller?.lcd;
   const version = lcd ? lcd.version : -2;
   if (version !== lcdVersionShown) {
@@ -426,7 +432,10 @@ function updateSection3Panel() {
   }
   const missionState = controller?.global.cells.get('mission_state')?.value;
   let result = '';
-  if (missionState === 2 && lcd) {
+  if (practice) {
+    if (missionState === 2) result = '연습 코스 주행 완료 · 선 끝 주차';
+    else if (missionState === 3) result = '주행 중단 · LCD의 사유를 확인하세요';
+  } else if (missionState === 2 && lcd) {
     const shown = lcd.lines[0].trim();
     const expected = expectedLcdLine(world);
     result = (shown === expected ? '탐색 결과 정답' : '탐색 결과 오답(정답 ' + expected + ')') +
@@ -825,11 +834,16 @@ function activateSketch(key, source, course = activeCourse) {
     custom: '입력 코드',
     lfs: 'LFS 통합본',
     s3mission: '구간 3 전체 주행',
+    s3practice: '구간 3 연습 시험판',
     projectFull: '프로젝트 전체',
   }[key] ?? key.toUpperCase() + ' 최신 수정본';
   ui['active-sketch-name'].textContent = label;
   ui['route-bar'].hidden = !projectLifecycle;
   ui['straight-start'].hidden = !projectLifecycle;
+  // 연습 시험판: 구간 3 패널에서 LCD와 블루투스 입력만 보인다.
+  const practicePanel = course.id === 'section3' && key === 's3practice';
+  ui['s3-panel'].hidden = !(course.section3 || practicePanel);
+  ui['s3-panel'].classList.toggle('practice', practicePanel);
   setPlacing(false);
   reset();
 }
