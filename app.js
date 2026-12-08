@@ -153,7 +153,7 @@ let activeSketch;
 let projectRun;
 // 전체 코스: 구간 2 정지 뒤 start를 보낼 시각(ms). null이면 보낼 예정 없음.
 let fullStartAt = null;
-// 전체 코스: 구간 2 진입 뒤 정지 구역 가운데에 이르면 stop을 보낸다(조작자가 구간 2 안에 든 것을 보고 보내는 시점).
+// 전체 코스: 구간 2에 들어서면 stop을 보낸다.
 let fullStopPending = false;
 let fullStopSent = false;
 // 구간 3 배치: 막힌 길 두 개와 물체 네 개
@@ -286,10 +286,11 @@ function advance() {
       fullStopPending = true;
     } else if (projectEvent) addEvent(PROJECT_EVENTS[projectEvent], bits);
     const zone = activeCourse.project.section2Entry;
-    if (fullStopPending && car.x <= (zone.minX + zone.maxX) / 2) {
+    // 구간 2에 들어서자마자(갈림길에서 꺾은 직후 비뚤어진 채로) stop을 보낸다.
+    if (fullStopPending && car.x <= zone.maxX) {
       fullStopPending = false;
       fullStopSent = true;
-      addEvent('구간 2 가운데 · 블루투스 입력 · stop', bits);
+      addEvent('구간 2 진입 · 블루투스 입력 · stop', bits);
       controller.sendSerial('stop\n');
     }
     // stop 뒤 완전히 멈추면 1초 뒤 start(자동 전송을 켠 경우)
