@@ -795,9 +795,11 @@ export class SketchController {
   }
 
   serial(method, args, node, port) {
-    if (method === 'begin' || method === 'end' || method === 'flush' || method === 'listen') return;
+    // 실제 SoftwareSerial처럼 begin()을 부르기 전에는 아무것도 받지 못한다(통합본에서 begin이 빠져 stop을 못 받던 오류를 잡기 위해).
+    if (method === 'begin') { if (port) port.begun = true; return; }
+    if (method === 'end' || method === 'flush' || method === 'listen') return;
     if (method === 'availableForWrite') return 0;
-    const input = port?.software ? this.serialInput : null;
+    const input = port?.software && port.begun ? this.serialInput : null;
     if (method === 'available') return input ? input.length : 0;
     if (method === 'read') return input?.length ? input.shift() : -1;
     if (method === 'peek') return input?.length ? input[0] : -1;
